@@ -1,7 +1,7 @@
 /**
  * BookLoop - 3D Bookshelf Hero Motion Engine & Interaction System
  * Fully implements shelf-hero-spec.md motion mechanics:
- * 1. Endless looping shelf (12 books x 3 copies = 36 cuboids)
+ * 1. Endless looping shelf (full catalogue, one cuboid per book)
  * 2. 3D Physical rotation from spine to front cover with smoothstep openness,
  *    -4.5deg tilt, lift, soft drop-shadow, and cursor-directed lean
  * 3. 58px Custom ring cursor that expands into a Forest Green (#244C3B) "VIEW" disc over cover
@@ -12,6 +12,16 @@
 document.addEventListener('DOMContentLoaded', () => {
 
   // --- 1. SVG ICON GENERATOR ---
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
   function getBookSvg(motif, size = 22) {
     const s = size;
     switch (motif) {
@@ -44,7 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // --- 2. DATA: 12 ICONIC VOLUMES (SINGLE SOURCE OF TRUTH: books.js) ---
+  // --- 2. DATA: FULL CATALOGUE (SINGLE SOURCE OF TRUTH: books.js) ---
   const books = (typeof window !== 'undefined' && window.BOOKS) ? [...window.BOOKS] : [];
 
   // Helper to load persistent user listings
@@ -53,6 +63,78 @@ document.addEventListener('DOMContentLoaded', () => {
       return JSON.parse(localStorage.getItem('bookloop_user_listings') || '[]');
     } catch (e) {
       return [];
+    }
+  }
+
+  // Map database row from user_listings to BookLoop format
+  function formatDbListing(row) {
+    const genreStr = row.genre || 'Fiction';
+    const cleanBuy = String(row.buy_price || '250').replace(/[^0-9.]/g, '');
+    const cleanRent = String(row.rent_price || '35').replace(/[^0-9.]/g, '');
+    const authorStr = row.author || 'Anonymous';
+    return {
+      id: 'db-' + row.id,
+      dbId: row.id,
+      userId: row.user_id,
+      number: '§ USR',
+      title: row.title || 'Untitled Book',
+      fullTitle: row.title || 'Untitled Book',
+      author: authorStr,
+      authorShort: authorStr.split(' ').pop(),
+      genre: genreStr,
+      genres: [genreStr.toLowerCase()],
+      buyPrice: `₹${cleanBuy || '250'}`,
+      rentPrice: `₹${cleanRent || '35'}/week`,
+      condition: row.condition || 'GOOD',
+      edition: 'Paperback Edition',
+      pages: '320 pages',
+      rating: '5.0 / 5.0 (Reader Listing)',
+      synopsis: `Listed by a BookLoop reader in ${row.condition || 'GOOD'} condition. Clean pages and solid binding.`,
+      quote: 'Read more, spend less, share stories.',
+      cover: row.cover_url || 'assets/covers/midnight-library.jpg',
+      spineColor: '#244C3B',
+      spineTextColor: '#faf8f5',
+      spineBorderColor: '#deb05c',
+      spineTheme: 'spine-theme-1',
+      coverClass: 'cover-midnight-library',
+      motif: 'magic-crest',
+      accentColor: '#deb05c',
+      isUserListing: true,
+      timestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now()
+    };
+  }
+
+  // Fetch all user listings from Supabase
+  async function fetchSupabaseListings() {
+    const client = window.supabaseClient;
+    if (!client) return;
+
+    try {
+      const { data, error } = await client
+        .from('user_listings')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.warn('Error fetching Supabase listings:', error);
+        return;
+      }
+
+      if (Array.isArray(data) && data.length > 0) {
+        data.forEach(row => {
+          const formatted = formatDbListing(row);
+          const existingIdx = books.findIndex(b => b.id === formatted.id || (b.dbId && b.dbId === row.id));
+          if (existingIdx !== -1) {
+            books[existingIdx] = formatted;
+          } else {
+            books.push(formatted);
+          }
+        });
+        if (typeof buildShelf === 'function') buildShelf(books);
+        renderFeaturedGrid();
+      }
+    } catch (err) {
+      console.warn('Network error loading listings:', err);
     }
   }
 
@@ -65,6 +147,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  // Kick off Supabase listings fetch
+  fetchSupabaseListings();
 
   // --- 3. DOM REFERENCES ---
   const shelfStage = document.getElementById('shelf-3d-stage');
@@ -81,6 +166,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Detail Paper Sheet Dialog Elements
   const detailSheet = document.getElementById('book-detail-sheet');
   const sheetCloseBtn = document.getElementById('sheet-close-btn');
+  const sheetBackHomeBtn = document.getElementById('sheet-back-home-btn');
+  const sheetBackHomeBottomBtn = document.getElementById('sheet-back-home-bottom-btn');
   const sheetCoverCard = document.getElementById('sheet-cover-card');
   const sheetBookTitle = document.getElementById('sheet-book-title');
   const sheetAuthorName = document.getElementById('sheet-author-name');
@@ -115,7 +202,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     H = Math.max(250, H);
     ws = H * 142 / 840;
-    d = H * 474 / 900;
+    d = H * 0.655; // 2:3 aspect ratio of real published book covers
     gap = H * 0.035;
 
     shelfStage.style.setProperty('--H', `${H}px`);
@@ -124,12 +211,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   measureDimensions();
   window.addEventListener('resize', measureDimensions);
+  window.addEventListener('resize', () => {
+    if (typeof updateGenreTabIndicator === 'function') {
+      updateGenreTabIndicator(activeGenre, false);
+    }
+  });
 
   // Motion engine variables
-  // Start on Midnight Library (index 6) in middle copy: 12 + 6 = 18
-  let s = 18;
-  let T = 18;
-  let activeBookIndex = 6;
+  // Start on Midnight Library if found, or first book, centered in middle copy
+  const midIdx = (typeof books !== 'undefined') ? books.findIndex(b => b.id === 'midnight-library') : 6;
+  const initialBookIndex = midIdx !== -1 ? midIdx : 6;
+  let s = (typeof books !== 'undefined' && books.length ? books.length : 88) + initialBookIndex;
+  let T = s;
+  let activeBookIndex = initialBookIndex;
   let activeGenre = 'all';
   let isOpen = false;
 
@@ -159,107 +253,138 @@ document.addEventListener('DOMContentLoaded', () => {
     return x * x * (3 - 2 * x);
   }
 
-  // --- 5. SPAWN 36 CUBOID TAPES (12 BOOKS X 3 COPIES) ---
+  // --- 5. SPAWN CUBOID TAPES FOR COMPLETE CATALOGUE (3 COPIES) ---
   const tapeObjects = [];
-  stage3d.innerHTML = '';
 
-  for (let copy = 0; copy < 3; copy++) {
-    for (let i = 0; i < 12; i++) {
-      const v = copy * 12 + i;
-      const book = books[i];
+  function buildShelf() {
+    stage3d.innerHTML = '';
+    tapeObjects.length = 0;
 
-      const tapeEl = document.createElement('div');
-      tapeEl.className = 'tape';
-      tapeEl.setAttribute('data-v', v);
-      tapeEl.setAttribute('data-index', i);
-      tapeEl.setAttribute('data-id', book.id);
+    const N = books.length;
+    if (N === 0) return;
 
-      // Spine face (.face.sp) - Colored from spineColor with vertical title
-      const spFace = document.createElement('div');
-      spFace.className = `face sp ${book.spineTheme || ''}`;
-      if (book.spineColor) spFace.style.backgroundColor = book.spineColor;
-      if (book.spineTextColor) spFace.style.color = book.spineTextColor;
-      if (book.spineBorderColor) spFace.style.borderTopColor = book.spineBorderColor;
-      spFace.innerHTML = `
-        <div class="spine-header">${book.number}</div>
-        <div class="spine-title-wrap">
-          <span class="spine-title-vertical">${book.title}</span>
-        </div>
-        <div class="spine-footer">
-          <div style="margin-bottom: 2px;">${book.authorShort || book.author}</div>
-          <span class="spine-badge">BOOKLOOP</span>
-        </div>
-      `;
+    for (let copy = 0; copy < 3; copy++) {
+      for (let i = 0; i < N; i++) {
+        const v = copy * N + i;
+        const book = books[i];
+        if (!book) continue;
 
-      // Cover face (.face.cv) - Real Cover Image with CSS Artwork Fallback
-      const cvFace = document.createElement('div');
-      cvFace.className = `face cv ${book.coverClass || ''}`;
-      cvFace.innerHTML = `
-        <img src="${book.cover}" alt="${book.title} cover" class="book-real-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-        <div class="book-cover-content" style="display: none;">
-          <div class="cover-header-meta">
-            <span class="cover-header-tag">BookLoop</span>
-            <span style="color: ${book.accentColor}">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-            </span>
+        const tapeEl = document.createElement('div');
+        tapeEl.className = 'tape';
+        tapeEl.setAttribute('data-v', v);
+        tapeEl.setAttribute('data-index', i);
+        tapeEl.setAttribute('data-id', book.id);
+
+        // Spine face (.face.sp) - Colored from spineColor with vertical title
+        const spFace = document.createElement('div');
+        spFace.className = `face sp ${book.spineTheme || ''}`;
+        if (book.spineColor) spFace.style.backgroundColor = book.spineColor;
+        if (book.spineTextColor) spFace.style.color = book.spineTextColor;
+        if (book.spineBorderColor) spFace.style.borderTopColor = book.spineBorderColor;
+        spFace.innerHTML = `
+          <div class="spine-header">${book.number || ('§ ' + String(i + 1).padStart(2, '0'))}</div>
+          <div class="spine-title-wrap">
+            <span class="spine-title-vertical">${escapeHtml(book.title)}</span>
           </div>
-          <div class="cover-center-motif">
-            <div class="cover-icon-emblem" style="color: ${book.accentColor}; border-color: ${book.accentColor}66;">
-              ${getBookSvg(book.motif, 20)}
+          <div class="spine-footer">
+            <div style="margin-bottom: 2px;">${escapeHtml(book.authorShort || book.author)}</div>
+            <span class="spine-badge">BOOKLOOP</span>
+          </div>
+        `;
+
+        // Cover face (.face.cv) - Real Cover Image with CSS Artwork Fallback
+        const cvFace = document.createElement('div');
+        cvFace.className = `face cv ${book.coverClass || ''}`;
+        const hasRealCover = !!(book.cover && book.cover.trim() !== '');
+        const safeCover = hasRealCover ? encodeURI(book.cover) : '';
+        const accent = book.accentColor || '#deb05c';
+
+        cvFace.innerHTML = `
+          ${hasRealCover ? `
+            <img src="${safeCover}" alt="${escapeHtml(book.title)} cover" class="book-real-cover" loading="eager" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+            <div class="book-cover-content" style="display: none;">
+          ` : `
+            <div class="book-cover-content" style="display: flex;">
+          `}
+            <div class="cover-header-meta">
+              <span class="cover-header-tag">BookLoop</span>
+              <span style="color: ${accent}">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+              </span>
             </div>
-            <h2 class="cover-title">${book.title}</h2>
-            <p class="cover-author">${book.author}</p>
+            <div class="cover-center-motif">
+              <div class="cover-icon-emblem" style="color: ${accent}; border-color: ${accent}66;">
+                ${getBookSvg(book.motif || 'moon-stars', 20)}
+              </div>
+              <h2 class="cover-title">${escapeHtml(book.title)}</h2>
+              <p class="cover-author">${escapeHtml(book.author)}</p>
+            </div>
+            <div class="cover-footer-meta">
+              <span class="cover-edition-tag">${escapeHtml(book.edition || 'Paperback Edition')}</span>
+              <span class="cover-price-badge">${escapeHtml(book.buyPrice || '₹250')}</span>
+            </div>
           </div>
-          <div class="cover-footer-meta">
-            <span class="cover-edition-tag">${book.edition}</span>
-            <span class="cover-price-badge">${book.buyPrice}</span>
-          </div>
-        </div>
-        <div class="cover-paper-stack"></div>
-      `;
+          <div class="cover-paper-stack"></div>
+        `;
 
-      tapeEl.appendChild(spFace);
-      tapeEl.appendChild(cvFace);
-      stage3d.appendChild(tapeEl);
+        tapeEl.appendChild(spFace);
+        tapeEl.appendChild(cvFace);
+        stage3d.appendChild(tapeEl);
 
-      const tapeObj = {
-        el: tapeEl,
-        v,
-        i,
-        book,
-        spFace,
-        cvFace,
-        lift: 0,
-        targetLift: 0,
-        r: 0
-      };
+        const tapeObj = {
+          el: tapeEl,
+          v,
+          i,
+          book,
+          spFace,
+          cvFace,
+          lift: 0,
+          targetLift: 0,
+          r: 0
+        };
 
-      // Hover tracking for lift & cursor
-      tapeEl.addEventListener('pointerenter', () => {
-        hoveredTapeObj = tapeObj;
-        if (Math.abs(tapeObj.r) > 0.5) {
-          tapeObj.targetLift = 1;
-        }
-      });
-      tapeEl.addEventListener('pointerleave', () => {
-        if (hoveredTapeObj === tapeObj) hoveredTapeObj = null;
-        tapeObj.targetLift = 0;
-      });
+        // Hover tracking for lift & cursor
+        tapeEl.addEventListener('pointerenter', () => {
+          hoveredTapeObj = tapeObj;
+          if (Math.abs(tapeObj.r) > 0.5) {
+            tapeObj.targetLift = 1;
+          }
+        });
+        tapeEl.addEventListener('pointerleave', () => {
+          if (hoveredTapeObj === tapeObj) hoveredTapeObj = null;
+          tapeObj.targetLift = 0;
+        });
 
-      // Tape click handler
-      tapeEl.addEventListener('click', () => {
-        if (dragJustEnded) return;
-        const r = tapeObj.r;
-        if (Math.abs(r) < 0.5) {
-          openDetail();
-        } else {
-          T = Math.round(T + r);
-        }
-      });
+        // Tape click handler
+        tapeEl.addEventListener('click', () => {
+          if (dragJustEnded) return;
+          const r = tapeObj.r;
+          if (Math.abs(r) < 0.5) {
+            openDetail();
+          } else {
+            T = Math.round(T + r);
+          }
+        });
 
-      tapeObjects.push(tapeObj);
+        tapeObjects.push(tapeObj);
+      }
+    }
+
+    // Keep s, T, and activeBookIndex synchronized with midnight-library on initial build
+    if (typeof activeBookIndex === 'number') {
+      const midIdx = books.findIndex(b => b.id === 'midnight-library');
+      const targetIdx = midIdx !== -1 ? midIdx : 6;
+      activeBookIndex = targetIdx;
+      s = N + targetIdx;
+      T = N + targetIdx;
+      if (typeof setInitialCaption === 'function' && books[activeBookIndex]) {
+        setInitialCaption(books[activeBookIndex]);
+      }
     }
   }
+
+  // Initial build of 3D shelf
+  buildShelf();
 
   // --- 6. MASKED CAPTION TRANSITIONS (NO OPACITY FADES) ---
   function updateMaskedCaption(book, dir = 1) {
@@ -392,27 +517,38 @@ document.addEventListener('DOMContentLoaded', () => {
     tab.addEventListener('click', () => {
       const genre = tab.getAttribute('data-genre') || 'all';
       activeGenre = genre;
+      activeGridGenre = genre;
       updateGenreTabIndicator(genre, true);
 
       if (genre === 'all') {
         // Jump back to Midnight Library
         jumpToBookIndex(6);
       } else {
-        const firstMatchIdx = books.findIndex(b => b.genres.includes(genre));
+        const firstMatchIdx = books.findIndex(b => {
+          const g = genre.toLowerCase();
+          return (Array.isArray(b.genres) && b.genres.some(x => x.toLowerCase() === g)) ||
+                 (b.genre && b.genre.toLowerCase() === g);
+        });
         if (firstMatchIdx !== -1) {
           jumpToBookIndex(firstMatchIdx);
         }
       }
+
+      // Always re-render the grid to reflect the active genre filter
+      renderFeaturedGrid();
     });
   });
 
   function jumpToBookIndex(targetIdx) {
-    const curIdx = ((Math.round(s) % 12) + 12) % 12;
-    let diff = (targetIdx - curIdx) % 12;
-    if (diff > 6) diff -= 12;
-    if (diff < -6) diff += 12;
+    const N = books.length;
+    if (N === 0) return;
+    const curIdx = ((Math.round(s) % N) + N) % N;
+    let diff = (targetIdx - curIdx) % N;
+    if (diff > N / 2) diff -= N;
+    if (diff < -N / 2) diff += N;
     T = Math.round(s) + diff;
   }
+  window.jumpToBookIndex = jumpToBookIndex;
 
   // --- 8. DETAIL PAPER SHEET MODAL (EXPANSION & CONTRACTION) ---
   let currentSheetBook = null;
@@ -447,9 +583,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // Populate sheet right-column cover card (Real cover with CSS fallback)
     sheetCoverCard.className = `sheet-book-card ${book.coverClass || ''}`;
     const accent = book.accentColor || '#deb05c';
+    const hasRealCover = !!(book.cover && book.cover.trim() !== '');
     sheetCoverCard.innerHTML = `
-      <img src="${book.cover}" alt="${book.title} cover" class="sheet-real-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-      <div class="book-cover-content sheet-fallback-cover" style="display: none; padding: 32px 28px 24px 32px;">
+      ${hasRealCover ? `
+        <img src="${encodeURI(book.cover)}" alt="${escapeHtml(book.title)} cover" class="sheet-real-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+        <div class="book-cover-content sheet-fallback-cover" style="display: none; padding: 32px 28px 24px 32px;">
+      ` : `
+        <div class="book-cover-content sheet-fallback-cover" style="display: flex; padding: 32px 28px 24px 32px;">
+      `}
         <div class="cover-header-meta" style="padding-bottom: 12px;">
           <span class="cover-header-tag" style="font-size: 11px;">BookLoop · ${book.number || '§ 01'}</span>
           <span style="color: ${accent}">
@@ -577,6 +718,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   if (sheetCloseBtn) sheetCloseBtn.addEventListener('click', closeDetail);
+  if (sheetBackHomeBtn) {
+    sheetBackHomeBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      closeDetail();
+    });
+  }
+  if (sheetBackHomeBottomBtn) {
+    sheetBackHomeBottomBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      closeDetail();
+    });
+  }
   if (playRing) playRing.addEventListener('click', (e) => {
     e.stopPropagation();
     openDetail();
@@ -793,18 +946,24 @@ document.addEventListener('DOMContentLoaded', () => {
       s = T;
     }
 
+    const N = books.length;
+    if (N === 0) {
+      requestAnimationFrame(tick);
+      return;
+    }
+
     // Normalise loops if scrolled too far
-    if (s > 28) {
-      s -= 12;
-      T -= 12;
-    } else if (s < 8) {
-      s += 12;
-      T += 12;
+    if (s > 2 * N) {
+      s -= N;
+      T -= N;
+    } else if (s < N) {
+      s += N;
+      T += N;
     }
 
     // Active book change detection
-    const currentActiveIdx = ((Math.round(s) % 12) + 12) % 12;
-    if (currentActiveIdx !== activeBookIndex) {
+    const currentActiveIdx = ((Math.round(s) % N) + N) % N;
+    if (currentActiveIdx !== activeBookIndex && books[currentActiveIdx]) {
       const dir = Math.sign(T - s) || 1;
       activeBookIndex = currentActiveIdx;
       updateMaskedCaption(books[activeBookIndex], dir);
@@ -867,16 +1026,17 @@ document.addEventListener('DOMContentLoaded', () => {
       playRing.style.pointerEvents = playScale > 0.1 ? 'auto' : 'none';
     }
 
-    // Update each of the 36 tapes in 3D space
+    // Update each of the tapes in 3D space
     const W = shelfStage.clientWidth;
+    const totalTapes = 3 * N;
 
     for (let j = 0; j < tapeObjects.length; j++) {
       const tape = tapeObjects[j];
       const v = tape.v;
 
-      let r = (v - s) % 36;
-      if (r > 18) r -= 36;
-      if (r < -18) r += 36;
+      let r = (v - s) % totalTapes;
+      if (r > totalTapes / 2) r -= totalTapes;
+      if (r < -totalTapes / 2) r += totalTapes;
       tape.r = r;
 
       // Continuous step B(r)
@@ -955,10 +1115,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 2400);
   }
 
-  // --- 12. WISHLIST MANAGEMENT (localStorage only) ---
+  // --- 12. WISHLIST MANAGEMENT (Hybrid: LocalStorage for Guests, Supabase for Logged-In Users) ---
   const STORAGE_WISHLIST = 'bookloop_wishlist';
+  let currentWishlistUser = null;
+  let activeWishlist = getGuestWishlist();
 
-  function getWishlist() {
+  function getGuestWishlist() {
     try {
       const raw = localStorage.getItem(STORAGE_WISHLIST);
       return raw ? JSON.parse(raw) : [];
@@ -967,14 +1129,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  function saveWishlist(list) {
+  function saveGuestWishlist(list) {
     try {
       localStorage.setItem(STORAGE_WISHLIST, JSON.stringify(list));
     } catch (e) {}
   }
 
-  function toggleWishlist(bookId) {
-    const list = getWishlist();
+  function getWishlist() {
+    return activeWishlist;
+  }
+
+  function saveWishlist(list) {
+    activeWishlist = list;
+    if (!currentWishlistUser) {
+      saveGuestWishlist(list);
+    }
+  }
+
+  async function toggleWishlist(bookId) {
+    const list = [...activeWishlist];
     const idx = list.indexOf(bookId);
     let added = false;
     if (idx !== -1) {
@@ -984,22 +1157,139 @@ document.addEventListener('DOMContentLoaded', () => {
       list.push(bookId);
       added = true;
     }
-    saveWishlist(list);
+    activeWishlist = list;
     updateWishlistUI();
     showToast(added ? 'Saved to Wishlist' : 'Removed from Wishlist');
+
+    if (currentWishlistUser) {
+      const client = window.supabaseClient;
+      if (client) {
+        try {
+          if (added) {
+            const { error } = await client
+              .from('wishlist')
+              .insert([{ user_id: currentWishlistUser.id, book_id: bookId }]);
+            if (error && error.code !== '23505') {
+              console.warn('Supabase wishlist insert warning:', error);
+            }
+          } else {
+            const { error } = await client
+              .from('wishlist')
+              .delete()
+              .eq('user_id', currentWishlistUser.id)
+              .eq('book_id', bookId);
+            if (error) {
+              console.warn('Supabase wishlist delete warning:', error);
+            }
+          }
+        } catch (err) {
+          console.error('Supabase wishlist toggle error:', err);
+        }
+      }
+    } else {
+      saveGuestWishlist(list);
+    }
   }
 
-  function removeFromWishlist(bookId) {
-    const list = getWishlist().filter(id => id !== bookId);
-    saveWishlist(list);
+  async function removeFromWishlist(bookId) {
+    activeWishlist = activeWishlist.filter(id => id !== bookId);
     updateWishlistUI();
     showToast('Removed from Wishlist');
+
+    if (currentWishlistUser) {
+      const client = window.supabaseClient;
+      if (client) {
+        try {
+          const { error } = await client
+            .from('wishlist')
+            .delete()
+            .eq('user_id', currentWishlistUser.id)
+            .eq('book_id', bookId);
+          if (error) {
+            console.warn('Supabase wishlist remove warning:', error);
+          }
+        } catch (err) {
+          console.error('Supabase wishlist remove error:', err);
+        }
+      }
+    } else {
+      saveGuestWishlist(activeWishlist);
+    }
   }
 
-  function clearWishlist() {
-    saveWishlist([]);
+  async function clearWishlist() {
+    activeWishlist = [];
     updateWishlistUI();
     showToast('Wishlist cleared');
+
+    if (currentWishlistUser) {
+      const client = window.supabaseClient;
+      if (client) {
+        try {
+          const { error } = await client
+            .from('wishlist')
+            .delete()
+            .eq('user_id', currentWishlistUser.id);
+          if (error) {
+            console.warn('Supabase wishlist clear warning:', error);
+          }
+        } catch (err) {
+          console.error('Supabase wishlist clear error:', err);
+        }
+      }
+    } else {
+      saveGuestWishlist([]);
+    }
+  }
+
+  // Sync Supabase wishlist for logged-in user and merge guest items
+  async function syncUserWishlistOnLogin(user) {
+    if (!user || !user.id) return;
+    currentWishlistUser = user;
+    const client = window.supabaseClient;
+    if (!client) return;
+
+    try {
+      const { data, error } = await client
+        .from('wishlist')
+        .select('book_id')
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.warn('Supabase wishlist fetch warning:', error);
+        return;
+      }
+
+      let dbIds = data ? data.map(r => r.book_id).filter(Boolean) : [];
+      const guestIds = getGuestWishlist();
+
+      // Merge guest items not in user's DB wishlist without duplicates
+      const toMerge = [...new Set(guestIds)].filter(id => !dbIds.includes(id));
+      if (toMerge.length > 0) {
+        const rows = toMerge.map(id => ({ user_id: user.id, book_id: id }));
+        const { error: insertErr } = await client
+          .from('wishlist')
+          .insert(rows);
+
+        if (!insertErr) {
+          dbIds = [...dbIds, ...toMerge];
+        } else {
+          console.warn('Supabase wishlist merge warning:', insertErr);
+        }
+      }
+
+      activeWishlist = dbIds;
+      updateWishlistUI();
+    } catch (err) {
+      console.error('Error syncing user wishlist with Supabase:', err);
+    }
+  }
+
+  // Restore guest wishlist when user logs out
+  function syncWishlistOnLogout() {
+    currentWishlistUser = null;
+    activeWishlist = getGuestWishlist();
+    updateWishlistUI();
   }
 
   function updateWishlistUI() {
@@ -1066,16 +1356,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const savedBooks = list.map(id => books.find(b => b.id === id)).filter(Boolean);
-    container.innerHTML = savedBooks.map(book => `
+    container.innerHTML = savedBooks.map(book => {
+      const thumb = book.cover && book.cover.trim() !== '' ? encodeURI(book.cover) : 'assets/covers/midnight-library.jpg';
+      return `
       <div class="drawer-item-card" data-book-id="${book.id}">
-        <img src="${book.cover}" alt="${book.title}" class="drawer-item-thumb" onerror="this.src='assets/covers/midnight-library.jpg';" />
+        <img src="${thumb}" alt="${escapeHtml(book.title)}" class="drawer-item-thumb" loading="lazy" decoding="async" onerror="this.src='assets/covers/midnight-library.jpg';" />
         <div class="drawer-item-info">
           <div class="drawer-item-top">
-            <h4 class="drawer-item-title">${book.title}</h4>
-            <span class="drawer-item-author">By ${book.author}</span>
+            <h4 class="drawer-item-title">${escapeHtml(book.title)}</h4>
+            <span class="drawer-item-author">By ${escapeHtml(book.author)}</span>
             <div class="drawer-badge-row">
-              <span class="drawer-condition-pill">${book.condition}</span>
-              <span class="drawer-item-calc">${book.genre}</span>
+              <span class="drawer-condition-pill">${escapeHtml(book.condition || 'GOOD')}</span>
+              <span class="drawer-item-calc">${escapeHtml(book.genre || 'Literature')}</span>
             </div>
           </div>
           <div class="drawer-item-actions">
@@ -1084,13 +1376,14 @@ document.addEventListener('DOMContentLoaded', () => {
               Remove
             </button>
             <div class="drawer-action-split-btns">
-              <button class="drawer-mini-btn buy" type="button" data-wishlist-buy="${book.id}">BUY ${book.buyPrice}</button>
-              <button class="drawer-mini-btn rent" type="button" data-wishlist-rent="${book.id}">RENT ${book.rentPrice}</button>
+              <button class="drawer-mini-btn buy" type="button" data-wishlist-buy="${book.id}">BUY ${escapeHtml(book.buyPrice)}</button>
+              <button class="drawer-mini-btn rent" type="button" data-wishlist-rent="${book.id}">RENT ${escapeHtml(book.rentPrice)}</button>
             </div>
           </div>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
 
     // Attach listeners for wishlist item actions
     container.querySelectorAll('[data-remove-wishlist]').forEach(btn => {
@@ -1275,7 +1568,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       return `
         <div class="drawer-item-card" data-cart-id="${item.id}">
-          <img src="${book.cover}" alt="${book.title}" class="drawer-item-thumb" onerror="this.src='assets/covers/midnight-library.jpg';" />
+          <img src="${book.cover}" alt="${book.title}" class="drawer-item-thumb" loading="lazy" decoding="async" onerror="this.src='assets/covers/midnight-library.jpg';" />
           <div class="drawer-item-info">
             <div class="drawer-item-top">
               <h4 class="drawer-item-title">${book.title}</h4>
@@ -1496,19 +1789,24 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnSuccessClose) btnSuccessClose.addEventListener('click', closeCheckoutModal);
 
   if (checkoutForm) {
-    checkoutForm.addEventListener('submit', (e) => {
+    checkoutForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = document.getElementById('checkout-name')?.value.trim() || 'Reader';
+      const phone = document.getElementById('checkout-phone')?.value.trim() || '';
       const address = document.getElementById('checkout-address')?.value.trim() || 'Address';
+      const submitBtn = document.getElementById('btn-place-order');
 
       const cart = getCart();
-      const orderId = `BL-${Math.floor(100000 + Math.random() * 900000)}`;
-      const orderDate = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+      if (!cart || cart.length === 0) {
+        showToast('Your cart is empty');
+        return;
+      }
 
       let grandTotal = 0;
       const itemsSummary = cart.map(item => {
         const book = books.find(b => b.id === item.bookId);
         const title = book ? book.title : 'Volume';
+        const author = book ? book.author : '';
         let cost = 0;
         let desc = '';
         if (item.type === 'rent') {
@@ -1519,67 +1817,194 @@ document.addEventListener('DOMContentLoaded', () => {
           desc = `${item.quantity || 1}x purchase`;
         }
         grandTotal += cost;
-        return { title, desc, cost };
+        return {
+          book_id: item.bookId,
+          title: title,
+          author: author,
+          desc: desc,
+          cost: cost,
+          quantity: item.quantity || 1,
+          type: item.type || 'buy',
+          weeks: item.type === 'rent' ? (item.weeks || 1) : null,
+          recipient: name,
+          phone: phone,
+          address: address
+        };
       });
 
-      const successUserMsg = document.getElementById('success-user-msg');
-      if (successUserMsg) {
-        successUserMsg.textContent = `Thank you, ${name}! Your order #${orderId} has been confirmed.`;
+      // Prevent accidental duplicate submissions
+      const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '<span>Place Order</span>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Processing Order...</span>';
       }
 
-      const successDetailsCard = document.getElementById('success-details-card');
-      if (successDetailsCard) {
-        successDetailsCard.innerHTML = `
-          <div class="success-detail-row">
-            <span>Order Number:</span>
-            <strong>#${orderId}</strong>
-          </div>
-          <div class="success-detail-row">
-            <span>Date:</span>
-            <span>${orderDate}</span>
-          </div>
-          <div class="success-detail-row">
-            <span>Deliver to:</span>
-            <span>${address.slice(0, 36)}${address.length > 36 ? '...' : ''}</span>
-          </div>
-          <div class="success-items-list">
-            ${itemsSummary.map(i => `
-              <div class="success-item-entry">
-                <span>${i.title} (${i.desc})</span>
-                <strong>₹${i.cost}</strong>
-              </div>
-            `).join('')}
-          </div>
-          <div class="success-detail-row bold">
-            <span>Total Paid (Zero Charge):</span>
-            <span>₹${grandTotal}</span>
-          </div>
-        `;
-      }
+      const user = getStoredUser();
+      const client = window.supabaseClient;
 
-      if (checkoutFormView) checkoutFormView.style.display = 'none';
-      if (checkoutSuccessView) checkoutSuccessView.style.display = 'block';
-
-      // Persist order to localStorage
       try {
-        const pastOrders = JSON.parse(localStorage.getItem('bookloop_orders') || '[]');
-        pastOrders.unshift({
-          id: orderId,
-          date: orderDate,
-          recipient: name,
-          address: address,
-          items: itemsSummary,
-          total: grandTotal,
-          timestamp: Date.now()
-        });
-        localStorage.setItem('bookloop_orders', JSON.stringify(pastOrders));
-      } catch (err) {
-        console.error('Error saving order history:', err);
-      }
+        if (user && user.loggedIn && client) {
+          // --- Authenticated Checkout: Persist to Supabase ---
+          let userId = user.id;
+          try {
+            const { data: { session } } = await client.auth.getSession();
+            if (session?.user?.id) {
+              userId = session.user.id;
+            }
+          } catch (sessionErr) {
+            console.warn('Session check warning:', sessionErr);
+          }
 
-      // Clear the cart completely
-      clearCart();
-      checkoutForm.reset();
+          if (!userId) {
+            showToast('Authentication session not found. Please log in again.');
+            return;
+          }
+
+          const { data: insertedOrder, error: insertError } = await client
+            .from('orders')
+            .insert([{
+              user_id: userId,
+              items: itemsSummary,
+              total_amount: grandTotal,
+              status: 'Placed'
+            }])
+            .select()
+            .single();
+
+          if (insertError) {
+            console.error('Supabase order creation error:', insertError);
+            showToast(insertError.message || 'Could not place order. Please try again.');
+            return;
+          }
+
+          const orderId = insertedOrder.id ? (insertedOrder.id.length > 8 ? insertedOrder.id.slice(0, 8).toUpperCase() : insertedOrder.id) : 'CONFIRMED';
+          const orderDate = insertedOrder.created_at
+            ? new Date(insertedOrder.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+            : new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+          const successUserMsg = document.getElementById('success-user-msg');
+          if (successUserMsg) {
+            successUserMsg.textContent = `Thank you, ${name}! Your order #${orderId} has been confirmed and saved to your account.`;
+          }
+
+          const successDetailsCard = document.getElementById('success-details-card');
+          if (successDetailsCard) {
+            successDetailsCard.innerHTML = `
+              <div class="success-detail-row">
+                <span>Order Number:</span>
+                <strong>#${orderId}</strong>
+              </div>
+              <div class="success-detail-row">
+                <span>Date:</span>
+                <span>${orderDate}</span>
+              </div>
+              <div class="success-detail-row">
+                <span>Deliver to:</span>
+                <span>${escapeHtml(address.slice(0, 36))}${address.length > 36 ? '...' : ''}</span>
+              </div>
+              <div class="success-items-list">
+                ${itemsSummary.map(i => `
+                  <div class="success-item-entry">
+                    <span>${escapeHtml(i.title)} (${escapeHtml(i.desc)})</span>
+                    <strong>₹${escapeHtml(String(i.cost))}</strong>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="success-detail-row bold">
+                <span>Total Paid (Zero Charge):</span>
+                <span>₹${grandTotal}</span>
+              </div>
+            `;
+          }
+
+          if (checkoutFormView) checkoutFormView.style.display = 'none';
+          if (checkoutSuccessView) checkoutSuccessView.style.display = 'block';
+
+          // Clear cart only after successful database confirmation
+          clearCart();
+          checkoutForm.reset();
+          showToast('Order placed successfully!');
+        } else {
+          // --- Guest Demo Checkout: Save to localStorage ---
+          const demoId = `GUEST-${Math.floor(100000 + Math.random() * 900000)}`;
+          const orderDate = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+          const successUserMsg = document.getElementById('success-user-msg');
+          if (successUserMsg) {
+            successUserMsg.textContent = `Thank you, ${name}! Your guest demo order #${demoId} has been confirmed.`;
+          }
+
+          const successDetailsCard = document.getElementById('success-details-card');
+          if (successDetailsCard) {
+            successDetailsCard.innerHTML = `
+              <div class="success-detail-row">
+                <span>Order Number:</span>
+                <strong>#${demoId}</strong>
+              </div>
+              <div class="success-detail-row">
+                <span>Order Type:</span>
+                <span style="color: var(--hot-pink); font-weight: 700;">GUEST DEMO ORDER</span>
+              </div>
+              <div class="success-detail-row">
+                <span>Date:</span>
+                <span>${orderDate}</span>
+              </div>
+              <div class="success-detail-row">
+                <span>Deliver to:</span>
+                <span>${escapeHtml(address.slice(0, 36))}${address.length > 36 ? '...' : ''}</span>
+              </div>
+              <div class="success-items-list">
+                ${itemsSummary.map(i => `
+                  <div class="success-item-entry">
+                    <span>${escapeHtml(i.title)} (${escapeHtml(i.desc)})</span>
+                    <strong>₹${escapeHtml(String(i.cost))}</strong>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="success-detail-row bold">
+                <span>Total Paid (Zero Charge):</span>
+                <span>₹${grandTotal}</span>
+              </div>
+            `;
+          }
+
+          if (checkoutFormView) checkoutFormView.style.display = 'none';
+          if (checkoutSuccessView) checkoutSuccessView.style.display = 'block';
+
+          // Persist guest demo order to localStorage
+          try {
+            const pastOrders = JSON.parse(localStorage.getItem('bookloop_orders') || '[]');
+            pastOrders.unshift({
+              id: demoId,
+              date: orderDate,
+              recipient: name,
+              phone: phone,
+              address: address,
+              items: itemsSummary,
+              total: grandTotal,
+              status: 'Demo Order',
+              isGuestDemo: true,
+              timestamp: Date.now()
+            });
+            localStorage.setItem('bookloop_orders', JSON.stringify(pastOrders));
+          } catch (err) {
+            console.error('Error saving guest demo order:', err);
+          }
+
+          // Clear cart only after successful order creation
+          clearCart();
+          checkoutForm.reset();
+          showToast('Guest demo order placed!');
+        }
+      } catch (err) {
+        console.error('Checkout error:', err);
+        showToast(err.message || 'An error occurred during checkout');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalBtnHtml;
+        }
+      }
     });
   }
 
@@ -1675,7 +2100,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // --- 17. DYNAMIC FEATURED BOOKS GRID ("Stories Worth Sharing") ---
-  let showAllFeatured = false;
+  let showAllFeatured = true;
+  let activeGridGenre = 'all';
+  let activeGridSearch = '';
 
   function renderFeaturedGrid() {
     const grid = document.getElementById('featured-books-grid');
@@ -1683,30 +2110,74 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const wishlist = getWishlist();
 
-    // User-submitted listings (displayed first)
-    const userListings = books.filter(b => b.isUserListing);
+    // User-submitted listings (always shown first regardless of filters)
+    let userListings = books.filter(b => b.isUserListing);
 
-    // Curate featured titles
-    let canonicalFeatured;
-    if (showAllFeatured) {
-      canonicalFeatured = books.filter(b => !b.isUserListing);
-    } else {
+    // All canonical (non-user) books
+    let canonicalFeatured = books.filter(b => !b.isUserListing);
+
+    // If user clicked toggle to show only 6 picks (and no genre or search filter is active)
+    if (!showAllFeatured && activeGridGenre === 'all' && !activeGridSearch) {
       const featuredIds = ['midnight-library', 'atomic-habits', 'silent-patient', 'ikigai', 'alchemist', 'harry-potter'];
       canonicalFeatured = featuredIds.map(id => books.find(b => b.id === id)).filter(Boolean);
     }
 
+    // Apply genre filter to canonical books
+    if (activeGridGenre && activeGridGenre !== 'all') {
+      canonicalFeatured = canonicalFeatured.filter(b =>
+        Array.isArray(b.genres) && b.genres.includes(activeGridGenre)
+      );
+    }
+
+    // Apply search filter to both canonical and user listings
+    if (activeGridSearch) {
+      const q = activeGridSearch.toLowerCase();
+      canonicalFeatured = canonicalFeatured.filter(b =>
+        (b.title || '').toLowerCase().includes(q) ||
+        (b.fullTitle || '').toLowerCase().includes(q) ||
+        (b.author || '').toLowerCase().includes(q) ||
+        (b.genre || '').toLowerCase().includes(q) ||
+        (Array.isArray(b.genres) ? b.genres.join(' ') : '').toLowerCase().includes(q)
+      );
+      userListings = userListings.filter(b =>
+        (b.title || '').toLowerCase().includes(q) ||
+        (b.author || '').toLowerCase().includes(q)
+      );
+    }
+
     const displayBooks = [...userListings, ...canonicalFeatured];
+
+    if (displayBooks.length === 0) {
+      grid.innerHTML = `
+        <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--outline); font-family: var(--font-mono); font-size: 14px;">
+          No books found matching this filter. Try selecting another genre or clearing the search.
+        </div>
+      `;
+      return;
+    }
 
     grid.innerHTML = displayBooks.map(book => {
       const isSaved = wishlist.includes(book.id);
       const isUser = !!book.isUserListing;
       const accent = book.accentColor || '#deb05c';
+      const safeTitle = escapeHtml(book.title);
+      const safeAuthor = escapeHtml(book.author);
+      const safeBuyPrice = escapeHtml(book.buyPrice);
+      const safeRentPrice = escapeHtml(book.rentPrice);
+      const safeCondition = escapeHtml(book.condition);
+      const safeEdition = escapeHtml(book.edition || 'Paperback Edition');
+      const hasRealCover = !!(book.cover && book.cover.trim() !== '');
+      const safeCover = hasRealCover ? encodeURI(book.cover) : '';
       return `
         <div class="book-card" data-book-id="${book.id}">
           <div>
             <div class="book-card-cover ${book.coverClass || ''}">
-              <img src="${book.cover}" alt="${book.title} cover" class="card-real-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-              <div class="card-fallback-cover" style="display: none;">
+              ${hasRealCover ? `
+                <img src="${safeCover}" alt="${safeTitle} cover" class="card-real-cover" loading="lazy" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+                <div class="card-fallback-cover" style="display: none;">
+              ` : `
+                <div class="card-fallback-cover" style="display: flex;">
+              `}
                 <div class="cover-header-meta">
                   <span class="cover-header-tag" style="color: ${accent};">BOOKLOOP</span>
                   <span style="color: ${accent};">
@@ -1717,12 +2188,12 @@ document.addEventListener('DOMContentLoaded', () => {
                   <div class="cover-icon-emblem" style="color: ${accent}; border-color: ${accent}66;">
                     ${getBookSvg(book.motif || 'moon-stars', 22)}
                   </div>
-                  <h4 class="cover-title" style="font-size: 17px;">${book.title}</h4>
-                  <p class="cover-author">${book.author}</p>
+                  <h4 class="cover-title" style="font-size: 17px;">${safeTitle}</h4>
+                  <p class="cover-author">${safeAuthor}</p>
                 </div>
                 <div class="cover-footer-meta">
-                  <span class="cover-edition-tag">${book.edition || 'Paperback Edition'}</span>
-                  <span class="cover-price-badge">${book.buyPrice}</span>
+                  <span class="cover-edition-tag">${safeEdition}</span>
+                  <span class="cover-price-badge">${safeBuyPrice}</span>
                 </div>
               </div>
               <button aria-label="Add to wishlist" class="card-wishlist-btn ${isSaved ? 'active' : ''}" type="button">
@@ -1731,7 +2202,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             <div class="book-card-meta">
               <div class="book-card-meta-row">
-                <span>${book.author}</span>
+                <span>${safeAuthor}</span>
                 <div style="display: inline-flex; align-items: center; gap: 6px;">
                   ${isUser ? `
                     <span class="user-listing-tag">Your listing</span>
@@ -1739,11 +2210,11 @@ document.addEventListener('DOMContentLoaded', () => {
                       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                     </button>
                   ` : ''}
-                  <span class="book-condition-badge">${book.condition}</span>
+                  <span class="book-condition-badge">${safeCondition}</span>
                 </div>
               </div>
-              <h3 class="book-card-title">${book.title}</h3>
-              <p class="book-card-price">${book.buyPrice} / ${book.rentPrice}</p>
+              <h3 class="book-card-title">${safeTitle}</h3>
+              <p class="book-card-price">${safeBuyPrice} / ${safeRentPrice}</p>
             </div>
           </div>
           <div class="book-card-actions">
@@ -1817,10 +2288,13 @@ document.addEventListener('DOMContentLoaded', () => {
   // View All toggle
   const viewAllLink = document.querySelector('.view-all-link');
   if (viewAllLink) {
+    const span = viewAllLink.querySelector('span');
+    if (span) {
+      span.textContent = showAllFeatured ? 'Show 6 Picks' : 'View All Active Listings';
+    }
     viewAllLink.addEventListener('click', (e) => {
       e.preventDefault();
       showAllFeatured = !showAllFeatured;
-      const span = viewAllLink.querySelector('span');
       if (span) {
         span.textContent = showAllFeatured ? 'Show 6 Picks' : 'View All Active Listings';
       }
@@ -1875,6 +2349,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const photoUploadBox = document.getElementById('photo-upload-box');
 
   function openSellModal() {
+    const user = getStoredUser();
+    if (!user || !user.loggedIn) {
+      showToast('Please log in or sign up to sell a book');
+      showLoginForm();
+      openModal('auth-modal-backdrop');
+      return;
+    }
     if (sellForm) sellForm.style.display = 'block';
     if (sellSuccessView) sellSuccessView.style.display = 'none';
     openModal('sell-modal-backdrop');
@@ -1932,79 +2413,165 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Sell form submission
   if (sellForm) {
-    sellForm.addEventListener('submit', (e) => {
+    sellForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+
+      const user = getStoredUser();
+      const client = window.supabaseClient;
+      if (!user || !user.loggedIn) {
+        showToast('Please log in or sign up to sell a book');
+        closeModal('sell-modal-backdrop');
+        showLoginForm();
+        openModal('auth-modal-backdrop');
+        return;
+      }
+
       const title = document.getElementById('sell-title')?.value.trim();
       const author = document.getElementById('sell-author')?.value.trim();
       const genre = document.getElementById('sell-genre')?.value;
       const condition = document.getElementById('sell-condition')?.value;
-      const buyPrice = document.getElementById('sell-buy-price')?.value;
-      const rentPrice = document.getElementById('sell-rent-price')?.value;
+      const buyPrice = parseFloat(document.getElementById('sell-buy-price')?.value);
+      const rentPrice = parseFloat(document.getElementById('sell-rent-price')?.value);
+      const submitBtn = document.getElementById('btn-submit-listing');
 
-      if (!title || !author || !buyPrice) {
-        showToast('Please fill out all required fields');
+      // Validation
+      if (!title || !author) {
+        showToast('Please provide both book title and author');
+        return;
+      }
+      if (isNaN(buyPrice) || buyPrice <= 0) {
+        showToast('Please enter a valid buy price greater than 0');
+        return;
+      }
+      if (isNaN(rentPrice) || rentPrice <= 0) {
+        showToast('Please enter a valid weekly rent price greater than 0');
         return;
       }
 
-      const newListing = {
-        id: 'user-' + Date.now(),
-        number: '§ USR',
-        title: title,
-        fullTitle: title,
-        author: author,
-        authorShort: author.split(' ').pop(),
-        genre: genre,
-        genres: [genre.toLowerCase()],
-        buyPrice: `₹${buyPrice}`,
-        rentPrice: `₹${rentPrice}/week`,
-        condition: condition,
-        edition: 'Paperback Edition',
-        pages: '320 pages',
-        rating: '5.0 / 5.0 (Reader Listing)',
-        synopsis: `Listed by a BookLoop reader in ${condition} condition. Clean pages and solid binding.`,
-        quote: 'Read more, spend less, share stories.',
-        cover: uploadedCoverDataUrl || 'assets/covers/midnight-library.jpg',
-        spineColor: '#244C3B',
-        spineTextColor: '#faf8f5',
-        spineBorderColor: '#deb05c',
-        spineTheme: 'spine-theme-1',
-        coverClass: 'cover-midnight-library',
-        motif: 'magic-crest',
-        accentColor: '#deb05c',
-        isUserListing: true,
-        timestamp: Date.now()
-      };
+      // UI Loading state
+      const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '<span>List Book</span>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Listing Book...</span>';
+      }
 
-      // Persist to localStorage
+      const coverUrl = uploadedCoverDataUrl || 'assets/covers/midnight-library.jpg';
+
       try {
-        const stored = getUserListings();
-        stored.unshift(newListing);
-        localStorage.setItem('bookloop_user_listings', JSON.stringify(stored));
+        let savedDbRecord = null;
+        let userId = user.id;
+
+        // Ensure session user ID from Supabase
+        if (client) {
+          const { data: { session } } = await client.auth.getSession();
+          if (session?.user) {
+            userId = session.user.id;
+          }
+
+          if (!userId) {
+            showToast('Authentication session not found. Please log in again.');
+            closeModal('sell-modal-backdrop');
+            showLoginForm();
+            openModal('auth-modal-backdrop');
+            return;
+          }
+
+          const { data: inserted, error: insertError } = await client
+            .from('user_listings')
+            .insert([{
+              user_id: userId,
+              title: title,
+              author: author,
+              genre: genre,
+              condition: condition,
+              buy_price: buyPrice,
+              rent_price: rentPrice,
+              cover_url: coverUrl
+            }])
+            .select()
+            .single();
+
+          if (insertError) {
+            console.error('Supabase listing insert error:', insertError);
+            showToast(insertError.message || 'Could not save listing to database.');
+            return;
+          }
+          savedDbRecord = inserted;
+        }
+
+        const newListing = savedDbRecord ? formatDbListing(savedDbRecord) : {
+          id: 'user-' + Date.now(),
+          number: '§ USR',
+          title: title,
+          fullTitle: title,
+          author: author,
+          authorShort: author.split(' ').pop(),
+          genre: genre,
+          genres: [genre.toLowerCase()],
+          buyPrice: `₹${buyPrice}`,
+          rentPrice: `₹${rentPrice}/week`,
+          condition: condition,
+          edition: 'Paperback Edition',
+          pages: '320 pages',
+          rating: '5.0 / 5.0 (Reader Listing)',
+          synopsis: `Listed by a BookLoop reader in ${condition} condition. Clean pages and solid binding.`,
+          quote: 'Read more, spend less, share stories.',
+          cover: coverUrl,
+          spineColor: '#244C3B',
+          spineTextColor: '#faf8f5',
+          spineBorderColor: '#deb05c',
+          spineTheme: 'spine-theme-1',
+          coverClass: 'cover-midnight-library',
+          motif: 'magic-crest',
+          accentColor: '#deb05c',
+          isUserListing: true,
+          timestamp: Date.now()
+        };
+
+        // Also persist copy to localStorage as cached backup
+        try {
+          const stored = getUserListings();
+          stored.unshift(newListing);
+          localStorage.setItem('bookloop_user_listings', JSON.stringify(stored));
+        } catch (err) {
+          console.warn('LocalStorage listing backup warning:', err);
+        }
+
+        // Add to active in-memory catalog
+        const existingIdx = books.findIndex(b => b.id === newListing.id || (newListing.dbId && b.dbId === newListing.dbId));
+        if (existingIdx !== -1) {
+          books[existingIdx] = newListing;
+        } else {
+          books.unshift(newListing);
+        }
+
+        // Refresh featured grid
+        renderFeaturedGrid();
+
+        // Show success view
+        if (sellSuccessMsg) {
+          sellSuccessMsg.textContent = `"${title}" by ${author} has been added to the BookLoop catalog with a "Your listing" badge.`;
+        }
+        sellForm.style.display = 'none';
+        if (sellSuccessView) sellSuccessView.style.display = 'block';
+
+        // Reset form fields
+        sellForm.reset();
+        uploadedCoverDataUrl = null;
+        if (sellPreviewImg) sellPreviewImg.src = '';
+        if (photoPreviewWrap) photoPreviewWrap.style.display = 'none';
+        if (photoUploadPlaceholder) photoUploadPlaceholder.style.display = 'flex';
+
+        showToast('Book listed successfully in BookLoop!');
       } catch (err) {
-        console.error('Error saving listing to localStorage:', err);
+        console.error('Listing submission error:', err);
+        showToast(err.message || 'Error occurred while saving listing.');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalBtnHtml;
+        }
       }
-
-      // Prepend to active catalog
-      books.push(newListing);
-
-      // Refresh featured grid
-      renderFeaturedGrid();
-
-      // Show success view
-      if (sellSuccessMsg) {
-        sellSuccessMsg.textContent = `"${title}" by ${author} has been added to the BookLoop catalog with a "Your listing" badge.`;
-      }
-      sellForm.style.display = 'none';
-      if (sellSuccessView) sellSuccessView.style.display = 'block';
-
-      // Reset form fields
-      sellForm.reset();
-      uploadedCoverDataUrl = null;
-      if (sellPreviewImg) sellPreviewImg.src = '';
-      if (photoPreviewWrap) photoPreviewWrap.style.display = 'none';
-      if (photoUploadPlaceholder) photoUploadPlaceholder.style.display = 'flex';
-
-      showToast('Book listed successfully!');
     });
   }
 
@@ -2083,9 +2650,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 4. Remove from wishlist if present
     try {
-      const wishlist = getWishlist().filter(id => id !== bookId);
-      saveWishlist(wishlist);
-      updateWishlistUI();
+      removeFromWishlist(bookId);
     } catch (err) {
       console.error('Error removing listing from wishlist:', err);
     }
@@ -2131,9 +2696,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 4. Remove from wishlist
     try {
-      const wishlist = getWishlist().filter(id => !userListingIds.has(id));
-      saveWishlist(wishlist);
-      updateWishlistUI();
+      userListingIds.forEach(id => removeFromWishlist(id));
     } catch (err) {
       console.error('Error updating wishlist:', err);
     }
@@ -2450,7 +3013,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (treasureCloseBtn) treasureCloseBtn.addEventListener('click', () => closeModal('treasure-modal-backdrop'));
 
   // =========================================================================
-  // --- 21. AUTHENTICATION (LOG IN & SIGN UP) CONTROLLER (LOCALSTORAGE ONLY) ---
+  // --- 21. AUTHENTICATION (LOG IN & SIGN UP) CONTROLLER (SUPABASE AUTH) ---
   // =========================================================================
   function getStoredUser() {
     try {
@@ -2516,11 +3079,9 @@ document.addEventListener('DOMContentLoaded', () => {
         `;
         const mobLogout = document.getElementById('btn-mobile-logout');
         if (mobLogout) {
-          mobLogout.addEventListener('click', () => {
-            setStoredUser(null);
-            updateAuthUI();
+          mobLogout.addEventListener('click', async () => {
+            await handleSignOut();
             if (typeof closeMobileNav === 'function') closeMobileNav();
-            showToast('Logged out successfully');
           });
         }
       }
@@ -2562,6 +3123,99 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
   }
+
+  // Helper to fetch user display name from profiles table or user metadata
+  async function resolveUserProfile(sbUser) {
+    if (!sbUser) return null;
+    let displayName = sbUser.user_metadata?.full_name || sbUser.user_metadata?.name || '';
+    
+    const client = window.supabaseClient;
+    if (client) {
+      try {
+        const { data: profile } = await client
+          .from('profiles')
+          .select('full_name, name, username')
+          .eq('id', sbUser.id)
+          .maybeSingle();
+
+        if (profile) {
+          displayName = profile.full_name || profile.name || profile.username || displayName;
+        }
+      } catch (err) {
+        console.warn('Profile fetch warning:', err);
+      }
+    }
+
+    if (!displayName) {
+      const emailName = (sbUser.email || 'Reader').split('@')[0].replace(/[._]/g, ' ');
+      displayName = emailName.charAt(0).toUpperCase() + emailName.slice(1);
+    }
+
+    return {
+      id: sbUser.id,
+      name: displayName,
+      email: sbUser.email,
+      initial: displayName.charAt(0).toUpperCase(),
+      loggedIn: true
+    };
+  }
+
+  // Global SignOut
+  async function handleSignOut() {
+    const client = window.supabaseClient;
+    if (client) {
+      try {
+        await client.auth.signOut();
+      } catch (err) {
+        console.warn('Supabase signOut error:', err);
+      }
+    }
+    // Clear user cart on logout to prevent guest access to previous user's cart
+    clearCart();
+    // Clear authenticated user's wishlist and restore guest wishlist
+    syncWishlistOnLogout();
+    setStoredUser(null);
+    updateAuthUI();
+    showToast('Logged out successfully');
+  }
+
+  // Restore Supabase Session on Load & listen to Auth Changes
+  async function initSupabaseAuth() {
+    const client = window.supabaseClient;
+    if (!client) return;
+
+    try {
+      const { data: { session } } = await client.auth.getSession();
+      if (session?.user) {
+        const userObj = await resolveUserProfile(session.user);
+        setStoredUser(userObj);
+        updateAuthUI();
+        await syncUserWishlistOnLogin(session.user);
+      } else if (!getStoredUser()?.loggedIn) {
+        setStoredUser(null);
+        updateAuthUI();
+        syncWishlistOnLogout();
+      }
+
+      client.auth.onAuthStateChange(async (event, newSession) => {
+        if (event === 'SIGNED_IN' && newSession?.user) {
+          const userObj = await resolveUserProfile(newSession.user);
+          setStoredUser(userObj);
+          updateAuthUI();
+          await syncUserWishlistOnLogin(newSession.user);
+        } else if (event === 'SIGNED_OUT') {
+          clearCart();
+          syncWishlistOnLogout();
+          setStoredUser(null);
+          updateAuthUI();
+        }
+      });
+    } catch (err) {
+      console.warn('Supabase getSession warning:', err);
+    }
+  }
+
+  initSupabaseAuth();
 
   // Auth modal tabs & forms
   const tabLoginBtn = document.getElementById('tab-login-btn');
@@ -2615,62 +3269,129 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (authCloseBtn) authCloseBtn.addEventListener('click', () => closeModal('auth-modal-backdrop'));
 
-  // Handle Login Submit
+  // Handle Login Submit with Supabase Auth
   if (loginForm) {
-    loginForm.addEventListener('submit', (e) => {
+    loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const email = document.getElementById('login-email')?.value.trim();
       const password = document.getElementById('login-password')?.value;
+      const submitBtn = document.getElementById('btn-login-submit');
 
       if (!email || !password) {
         showToast('Please provide your email and password');
         return;
       }
 
-      // Check if user previously signed up or derive sensible display name
-      const cleanName = email.split('@')[0].replace(/[._]/g, ' ');
-      const displayName = cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+      const client = window.supabaseClient;
+      if (!client) {
+        showToast('Supabase client not initialized');
+        return;
+      }
 
-      const user = {
-        name: displayName,
-        email: email,
-        initial: displayName.charAt(0).toUpperCase(),
-        loggedIn: true
-      };
+      // UI Loading State
+      const originalText = submitBtn ? submitBtn.innerHTML : '<span>Log In</span>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Logging in...</span>';
+      }
 
-      setStoredUser(user);
-      updateAuthUI();
-      closeModal('auth-modal-backdrop');
-      loginForm.reset();
-      showToast(`Welcome back, ${displayName}!`);
+      try {
+        const { data, error } = await client.auth.signInWithPassword({
+          email: email,
+          password: password
+        });
+
+        if (error) {
+          showToast(error.message || 'Login failed. Please check your credentials.');
+          return;
+        }
+
+        const userObj = await resolveUserProfile(data.user);
+        setStoredUser(userObj);
+        updateAuthUI();
+        await syncUserWishlistOnLogin(data.user);
+        closeModal('auth-modal-backdrop');
+        loginForm.reset();
+        showToast(`Welcome back, ${userObj.name}!`);
+      } catch (err) {
+        console.error('Supabase login error:', err);
+        showToast(err.message || 'Network error during login');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalText;
+        }
+      }
     });
   }
 
-  // Handle Signup Submit
+  // Handle Signup Submit with Supabase Auth
   if (signupForm) {
-    signupForm.addEventListener('submit', (e) => {
+    signupForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = document.getElementById('signup-name')?.value.trim();
       const email = document.getElementById('signup-email')?.value.trim();
       const password = document.getElementById('signup-password')?.value;
+      const submitBtn = document.getElementById('btn-signup-submit');
 
-      if (!name || !email || !password || password.length < 4) {
-        showToast('Please fill out all fields (password min. 4 characters)');
+      if (!name || !email || !password || password.length < 6) {
+        showToast('Please fill all fields (password min. 6 characters)');
         return;
       }
 
-      const user = {
-        name: name,
-        email: email,
-        initial: name.charAt(0).toUpperCase(),
-        loggedIn: true
-      };
+      const client = window.supabaseClient;
+      if (!client) {
+        showToast('Supabase client not initialized');
+        return;
+      }
 
-      setStoredUser(user);
-      updateAuthUI();
-      closeModal('auth-modal-backdrop');
-      signupForm.reset();
-      showToast(`Account created! Welcome to BookLoop, ${name}.`);
+      // UI Loading State
+      const originalText = submitBtn ? submitBtn.innerHTML : '<span>Create Account</span>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Creating Account...</span>';
+      }
+
+      try {
+        const { data, error } = await client.auth.signUp({
+          email: email,
+          password: password,
+          options: {
+            data: {
+              full_name: name,
+              name: name
+            }
+          }
+        });
+
+        if (error) {
+          showToast(error.message || 'Registration failed.');
+          return;
+        }
+
+        // Check if email confirmation is required or session was created
+        if (data.session && data.user) {
+          const userObj = await resolveUserProfile(data.user);
+          setStoredUser(userObj);
+          updateAuthUI();
+          await syncUserWishlistOnLogin(data.user);
+          closeModal('auth-modal-backdrop');
+          signupForm.reset();
+          showToast(`Account created! Welcome to BookLoop, ${name}.`);
+        } else if (data.user) {
+          closeModal('auth-modal-backdrop');
+          signupForm.reset();
+          showToast('Account created! Please check your email to confirm registration.');
+        }
+      } catch (err) {
+        console.error('Supabase signup error:', err);
+        showToast(err.message || 'Network error during registration');
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalText;
+        }
+      }
     });
   }
 
@@ -2727,72 +3448,179 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   if (dropdownLogoutBtn) {
-    dropdownLogoutBtn.addEventListener('click', () => {
-      setStoredUser(null);
-      updateAuthUI();
-      showToast('Logged out successfully');
+    dropdownLogoutBtn.addEventListener('click', async () => {
+      if (avatarDropdown) avatarDropdown.style.display = 'none';
+      await handleSignOut();
     });
   }
 
   // =========================================================================
-  // --- 22. MY ORDERS MODAL CONTROLLER (LOCALSTORAGE ONLY) ---
+  // --- 22. MY ORDERS MODAL CONTROLLER (SUPABASE + GUEST DEMO) ---
   // =========================================================================
   const ordersCloseBtn = document.getElementById('orders-close-btn');
   if (ordersCloseBtn) ordersCloseBtn.addEventListener('click', () => closeModal('orders-modal-backdrop'));
 
-  function renderOrdersModal() {
+  async function renderOrdersModal() {
     const listContainer = document.getElementById('orders-list-container');
     if (!listContainer) return;
 
-    let orders = [];
-    try {
-      orders = JSON.parse(localStorage.getItem('bookloop_orders') || '[]');
-    } catch (e) {
-      orders = [];
-    }
+    const user = getStoredUser();
+    const client = window.supabaseClient;
 
-    if (orders.length === 0) {
+    if (user && user.loggedIn && client) {
+      // 1. Authenticated User: Fetch user's orders from Supabase
       listContainer.innerHTML = `
-        <div class="orders-empty-state">
-          <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="var(--forest-green)" stroke-width="1.5"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
-          <h4>No Orders or Active Rentals</h4>
-          <p>You haven't ordered any books yet. Explore our collection to start reading.</p>
-          <button class="btn-modal-submit" id="btn-orders-explore" type="button" style="width: auto; padding: 10px 24px; margin-top: 14px;">Explore Books</button>
+        <div class="orders-empty-state" style="padding: 40px 20px;">
+          <svg style="animation: spin 1.2s linear infinite;" viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="var(--forest-green)" stroke-width="2">
+            <circle cx="12" cy="12" r="10" stroke-dasharray="32" stroke-linecap="round"></circle>
+          </svg>
+          <h4>Loading your orders...</h4>
+          <p style="font-size: 12px; color: var(--outline);">Connecting to BookLoop secure database</p>
         </div>
       `;
-      const expBtn = document.getElementById('btn-orders-explore');
-      if (expBtn) {
-        expBtn.addEventListener('click', () => {
+
+      try {
+        const { data, error } = await client
+          .from('orders')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: false });
+
+        if (error) {
+          console.error('Supabase fetch orders error:', error);
+          listContainer.innerHTML = `
+            <div class="orders-empty-state">
+              <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#ba1a1a" stroke-width="1.5"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+              <h4>Could not load orders</h4>
+              <p style="font-size: 13px; color: var(--outline);">${escapeHtml(error.message || 'Please check your connection and try again.')}</p>
+            </div>
+          `;
+          return;
+        }
+
+        if (!data || data.length === 0) {
+          listContainer.innerHTML = `
+            <div class="orders-empty-state">
+              <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="var(--forest-green)" stroke-width="1.5"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+              <h4>No Orders or Active Rentals</h4>
+              <p>You haven't ordered any books yet. Explore our collection to start reading.</p>
+              <button class="btn-modal-submit" id="btn-orders-explore" type="button" style="width: auto; padding: 10px 24px; margin-top: 14px;">Explore Books</button>
+            </div>
+          `;
+          document.getElementById('btn-orders-explore')?.addEventListener('click', () => {
+            closeModal('orders-modal-backdrop');
+            document.getElementById('featured-books-grid')?.scrollIntoView({ behavior: 'smooth' });
+          });
+          return;
+        }
+
+        listContainer.innerHTML = data.map(ord => {
+          const orderDate = ord.created_at
+            ? new Date(ord.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+            : 'Recent Order';
+          const items = Array.isArray(ord.items) ? ord.items : [];
+          const orderIdShort = ord.id ? (ord.id.length > 8 ? ord.id.slice(0, 8).toUpperCase() : ord.id) : 'ORDER';
+          const recipientName = items[0]?.recipient || user.name || 'Reader';
+          const dest = items[0]?.address || 'Confirmed Delivery Address';
+          const statusText = ord.status || 'Placed';
+
+          return `
+            <div class="order-card">
+              <div class="order-card-header">
+                <div>
+                  <span class="order-id">#${escapeHtml(orderIdShort)}</span>
+                  <span class="order-date" style="margin-left: 8px; color: var(--outline); font-size: 12px;">${escapeHtml(orderDate)}</span>
+                </div>
+                <span class="order-status-badge" style="font-size: 10px; font-weight: 800; padding: 3px 10px; border-radius: 9999px; background: rgba(36, 76, 59, 0.12); color: var(--forest-green); letter-spacing: 0.06em;">${escapeHtml(statusText.toUpperCase())}</span>
+              </div>
+              <div class="order-items-list" style="display: flex; flex-direction: column; gap: 6px; padding: 10px 0;">
+                ${items.map(item => `
+                  <div class="order-item-row" style="display: flex; justify-content: space-between; font-size: 13px;">
+                    <span><strong>${escapeHtml(item.title || 'Book Volume')}</strong> ${item.desc ? `(${escapeHtml(item.desc)})` : ''}</span>
+                    <span style="font-weight: 600;">₹${escapeHtml(String(item.cost || '0'))}</span>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="order-card-footer" style="display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--border-light); padding-top: 8px; font-size: 12px;">
+                <span class="order-dest" style="color: var(--outline);">Delivering to: ${escapeHtml(recipientName)}, ${escapeHtml(dest.slice(0, 32))}${dest.length > 32 ? '...' : ''}</span>
+                <span class="order-total-val" style="font-weight: 800; font-size: 13px; color: var(--on-surface);">Total: ₹${escapeHtml(String(ord.total_amount || '0'))}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('Error in renderOrdersModal:', err);
+        listContainer.innerHTML = `
+          <div class="orders-empty-state">
+            <h4>Error Loading Orders</h4>
+            <p style="font-size: 13px; color: var(--outline);">${escapeHtml(err.message || 'An unexpected error occurred.')}</p>
+          </div>
+        `;
+      }
+    } else {
+      // 2. Guest User: Load demo orders from localStorage
+      let orders = [];
+      try {
+        orders = JSON.parse(localStorage.getItem('bookloop_orders') || '[]');
+      } catch (e) {
+        orders = [];
+      }
+
+      if (orders.length === 0) {
+        listContainer.innerHTML = `
+          <div class="orders-empty-state">
+            <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="var(--forest-green)" stroke-width="1.5"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+            <h4>No Orders or Active Rentals</h4>
+            <p>You haven't ordered any books yet. Explore our collection to start reading.</p>
+            <button class="btn-modal-submit" id="btn-orders-explore" type="button" style="width: auto; padding: 10px 24px; margin-top: 14px;">Explore Books</button>
+          </div>
+        `;
+        document.getElementById('btn-orders-explore')?.addEventListener('click', () => {
           closeModal('orders-modal-backdrop');
           document.getElementById('featured-books-grid')?.scrollIntoView({ behavior: 'smooth' });
         });
+        return;
       }
-      return;
-    }
 
-    listContainer.innerHTML = orders.map(ord => `
-      <div class="order-card">
-        <div class="order-card-header">
-          <div>
-            <span class="order-id">#${ord.id}</span>
-            <span class="order-date">${ord.date}</span>
-          </div>
-          <span class="order-status-badge">PACKED &amp; SHIPPED</span>
+      listContainer.innerHTML = `
+        <div style="font-size: 12px; background: rgba(255, 42, 133, 0.08); border: 1px dashed var(--hot-pink); border-radius: 8px; padding: 9px 14px; margin-bottom: 14px; color: var(--on-surface); display: flex; justify-content: space-between; align-items: center;">
+          <span>Showing local guest demo orders. <a href="#" id="guest-order-login-link" style="color: var(--hot-pink); font-weight: 700; text-decoration: underline;">Log In</a> to save and track orders in your cloud account.</span>
         </div>
-        <div class="order-items-list">
-          ${ord.items.map(item => `
-            <div class="order-item-row">
-              <span><strong>${item.title}</strong> (${item.desc})</span>
-              <span>₹${item.cost}</span>
+        ${orders.map(ord => {
+          const items = Array.isArray(ord.items) ? ord.items : [];
+          return `
+            <div class="order-card">
+              <div class="order-card-header">
+                <div>
+                  <span class="order-id">#${escapeHtml(ord.id || 'DEMO')}</span>
+                  <span class="order-date" style="margin-left: 8px; color: var(--outline); font-size: 12px;">${escapeHtml(ord.date || '')}</span>
+                </div>
+                <span class="order-status-badge" style="font-size: 10px; font-weight: 800; padding: 3px 10px; border-radius: 9999px; background: rgba(255, 42, 133, 0.12); color: var(--hot-pink); letter-spacing: 0.06em;">DEMO ORDER</span>
+              </div>
+              <div class="order-items-list" style="display: flex; flex-direction: column; gap: 6px; padding: 10px 0;">
+                ${items.map(item => `
+                  <div class="order-item-row" style="display: flex; justify-content: space-between; font-size: 13px;">
+                    <span><strong>${escapeHtml(item.title || 'Volume')}</strong> ${item.desc ? `(${escapeHtml(item.desc)})` : ''}</span>
+                    <span style="font-weight: 600;">₹${escapeHtml(String(item.cost || '0'))}</span>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="order-card-footer" style="display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--border-light); padding-top: 8px; font-size: 12px;">
+                <span class="order-dest" style="color: var(--outline);">Delivering to: ${escapeHtml(ord.recipient || 'Guest')}, ${escapeHtml((ord.address || '').slice(0, 32))}${(ord.address || '').length > 32 ? '...' : ''}</span>
+                <span class="order-total-val" style="font-weight: 800; font-size: 13px; color: var(--on-surface);">Total: ₹${escapeHtml(String(ord.total || '0'))}</span>
+              </div>
             </div>
-          `).join('')}
-        </div>
-        <div class="order-card-footer">
-          <span class="order-dest">Delivering to: ${ord.recipient}, ${ord.address.slice(0, 32)}${ord.address.length > 32 ? '...' : ''}</span>
-          <span class="order-total-val">Total: ₹${ord.total}</span>
-        </div>
-      </div>
-    `).join('');
+          `;
+        }).join('')}
+      `;
+
+      document.getElementById('guest-order-login-link')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        closeModal('orders-modal-backdrop');
+        showLoginForm();
+        openModal('auth-modal-backdrop');
+      });
+    }
   }
 
   // =========================================================================
@@ -2934,56 +3762,422 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Smooth scroll links & buttons
-  const navHomeLink = document.getElementById('nav-home-link');
+  // =========================================================================
+  // --- 24b. VIEW SWITCHING SYSTEM (Home / Browse Books) ---
+  // =========================================================================
+  const navHomeLink    = document.getElementById('nav-home-link');
+  const navBrowseLink  = document.getElementById('nav-browse-link') || document.getElementById('nav-explore-link');
+  const navSearchLink  = document.getElementById('nav-search-link');
   const navExploreLink = document.getElementById('nav-explore-link');
   const footerCuratedLink = document.getElementById('footer-curated-link');
-  const footerRentalLink = document.getElementById('footer-rental-link');
-  const headerSearchBtn = document.getElementById('header-search-btn');
-  const bookSearchInput = document.getElementById('book-search-input');
-  const brandLogos = document.querySelectorAll('.brand-logo');
+  const footerRentalLink  = document.getElementById('footer-rental-link');
+  const headerSearchBtn   = document.getElementById('header-search-btn');
+  const brandLogos        = document.querySelectorAll('.brand-logo');
 
+  // Navigation link collections
+  const allNavLinks = [
+    document.getElementById('nav-home-link'),
+    document.getElementById('nav-browse-link') || document.getElementById('nav-explore-link'),
+  ];
+  const allMobileNavLinks = [
+    document.getElementById('mobile-nav-home'),
+    document.getElementById('mobile-nav-browse') || document.getElementById('mobile-nav-explore'),
+  ];
+
+  let currentView = 'home';
+
+  function setNavActive(viewName) {
+    const idx = (viewName === 'home') ? 0 : 1;
+    allNavLinks.forEach((el, i) => {
+      if (!el) return;
+      el.classList.toggle('active', i === idx);
+    });
+    allMobileNavLinks.forEach((el, i) => {
+      if (!el) return;
+      el.classList.toggle('active', i === idx);
+    });
+  }
+
+  // Force manual scroll restoration to prevent browser from restoring past positions
+  if ('scrollRestoration' in history) {
+    try {
+      history.scrollRestoration = 'manual';
+    } catch (_) {}
+  }
+
+  function scrollToPageTop() {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    if (document.documentElement) document.documentElement.scrollTop = 0;
+    if (document.body) document.body.scrollTop = 0;
+  }
+
+  function switchView(viewName, updateHistory = true) {
+    // Normalise legacy 'search' and 'explore' views into unified 'browse'
+    if (viewName === 'search' || viewName === 'explore') viewName = 'browse';
+    if (viewName !== 'home' && viewName !== 'browse') viewName = 'home';
+
+    currentView = viewName;
+    document.body.setAttribute('data-view', viewName);
+    setNavActive(viewName);
+
+    // Immediate scroll reset
+    scrollToPageTop();
+
+    if (updateHistory) {
+      history.pushState({ view: viewName }, '', '#' + viewName);
+    }
+
+    if (viewName === 'browse') {
+      renderBrowseBooks();
+    }
+
+    // Secondary and tertiary scroll-to-top passes to defeat asynchronous layout reflows
+    requestAnimationFrame(scrollToPageTop);
+    setTimeout(scrollToPageTop, 30);
+    setTimeout(scrollToPageTop, 100);
+  }
+
+  // Handle browser back/forward
+  window.addEventListener('popstate', (e) => {
+    let view = (e.state && e.state.view) ? e.state.view : (window.location.hash.replace('#', '') || 'home');
+    if (view === 'search' || view === 'explore') view = 'browse';
+    switchView(view, false);
+    scrollToPageTop();
+    requestAnimationFrame(scrollToPageTop);
+    setTimeout(scrollToPageTop, 50);
+  });
+
+  // Initial load: read hash
+  (function initViewFromHash() {
+    let hash = window.location.hash.replace('#', '');
+    if (hash === 'search' || hash === 'explore') hash = 'browse';
+    if (hash === 'browse' || hash === 'home') {
+      switchView(hash, false);
+    } else {
+      document.body.setAttribute('data-view', 'home');
+      setNavActive('home');
+      scrollToPageTop();
+    }
+  })();
+
+  // =========================================================================
+  // --- 24c. COMBINED BROWSE BOOKS VIEW LOGIC ---
+  // =========================================================================
+  let activeBrowseQuery = '';
+  let activeBrowseGenre = 'all';
+
+  function formatGenreLabel(g) {
+    if (!g || g === 'all') return 'All Genres';
+    return g.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
+
+  function renderBrowseBooks() {
+    const grid = document.getElementById('browse-books-grid') || document.getElementById('search-results-grid') || document.getElementById('featured-books-grid');
+    const emptyState = document.getElementById('browse-empty-state') || document.getElementById('search-empty-state');
+    const countText = document.getElementById('browse-count-text') || document.getElementById('search-count-text');
+    if (!grid) return;
+
+    const wishlist = getWishlist();
+    const q = activeBrowseQuery.toLowerCase().trim();
+    const genre = (activeBrowseGenre || 'all').toLowerCase();
+
+    let results = books.filter(b => {
+      // 1. Genre filter
+      const genreMatch = (genre === 'all')
+        ? true
+        : ((Array.isArray(b.genres) && b.genres.map(x => x.toLowerCase()).includes(genre)) ||
+           ((b.genre || '').toLowerCase() === genre));
+      if (!genreMatch) return false;
+
+      // 2. Text search query within the genre
+      if (!q) return true;
+      return (
+        (b.title      || '').toLowerCase().includes(q) ||
+        (b.fullTitle  || '').toLowerCase().includes(q) ||
+        (b.author     || '').toLowerCase().includes(q) ||
+        (b.genre      || '').toLowerCase().includes(q) ||
+        (Array.isArray(b.genres) ? b.genres.join(' ') : '').toLowerCase().includes(q)
+      );
+    });
+
+    // Update count feedback
+    if (countText) {
+      if (!q && genre === 'all') {
+        countText.textContent = `Showing all ${results.length} catalogue volumes`;
+      } else if (!q) {
+        countText.textContent = `Showing ${results.length} ${formatGenreLabel(genre)} volume${results.length === 1 ? '' : 's'}`;
+      } else {
+        const genreContext = (genre !== 'all') ? ` in ${formatGenreLabel(genre)}` : '';
+        countText.textContent = `Found ${results.length} volume${results.length === 1 ? '' : 's'} matching "${activeBrowseQuery}"${genreContext}`;
+      }
+    }
+
+    if (results.length === 0) {
+      grid.innerHTML = '';
+      if (emptyState) emptyState.style.display = 'flex';
+      const emptyDesc = document.getElementById('browse-empty-desc') || document.getElementById('search-empty-desc');
+      if (emptyDesc) {
+        emptyDesc.textContent = q
+          ? `We couldn't find any books matching "${activeBrowseQuery}". Try checking the spelling or selecting another genre filter.`
+          : `No books currently found for ${formatGenreLabel(genre)}. Try selecting another genre filter.`;
+      }
+      return;
+    }
+
+    if (emptyState) emptyState.style.display = 'none';
+
+    grid.innerHTML = results.map(book => {
+      const isSaved = wishlist.includes(book.id);
+      const accent = book.accentColor || '#deb05c';
+      const safeTitle = escapeHtml(book.title);
+      const safeAuthor = escapeHtml(book.author);
+      const safeBuyPrice = escapeHtml(book.buyPrice);
+      const safeRentPrice = escapeHtml(book.rentPrice);
+      const safeCondition = escapeHtml(book.condition);
+      const safeEdition = escapeHtml(book.edition || 'Paperback Edition');
+      const hasRealCover = !!(book.cover && book.cover.trim() !== '');
+      const safeCover = hasRealCover ? encodeURI(book.cover) : '';
+      return `
+        <div class="book-card" data-book-id="${book.id}">
+          <div>
+            <div class="book-card-cover ${book.coverClass || ''}">
+              ${hasRealCover ? `
+                <img src="${safeCover}" alt="${safeTitle} cover" class="card-real-cover" loading="lazy" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+                <div class="card-fallback-cover" style="display: none;">
+              ` : `
+                <div class="card-fallback-cover" style="display: flex;">
+              `}
+                <div class="cover-header-meta">
+                  <span class="cover-header-tag" style="color: ${accent};">BOOKLOOP</span>
+                  <span style="color: ${accent};">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+                  </span>
+                </div>
+                <div class="cover-center-motif">
+                  <div class="cover-icon-emblem" style="color: ${accent}; border-color: ${accent}66;">
+                    ${getBookSvg(book.motif || 'moon-stars', 22)}
+                  </div>
+                  <h4 class="cover-title" style="font-size: 17px;">${safeTitle}</h4>
+                  <p class="cover-author">${safeAuthor}</p>
+                </div>
+                <div class="cover-footer-meta">
+                  <span class="cover-edition-tag">${safeEdition}</span>
+                  <span class="cover-price-badge">${safeBuyPrice}</span>
+                </div>
+              </div>
+              <button aria-label="Add to wishlist" class="card-wishlist-btn ${isSaved ? 'active' : ''}" type="button">
+                <svg viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+              </button>
+            </div>
+            <div class="book-card-meta">
+              <div class="book-card-meta-row">
+                <span>${safeAuthor}</span>
+                <span class="book-condition-badge">${safeCondition}</span>
+              </div>
+              <h3 class="book-card-title">${safeTitle}</h3>
+              <p class="book-card-price">${safeBuyPrice} <span style="opacity:0.4;font-size:11px;">/</span> ${safeRentPrice}</p>
+            </div>
+          </div>
+          <div class="book-card-actions">
+            <button class="btn-card-buy" data-id="${book.id}" type="button">BUY</button>
+            <button class="btn-card-rent" data-id="${book.id}" type="button">RENT</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Reattach listeners to card elements
+    grid.querySelectorAll('.card-wishlist-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const card = btn.closest('.book-card');
+        const id = card?.getAttribute('data-book-id');
+        if (id) {
+          toggleWishlist(id);
+          const nowSaved = getWishlist().includes(id);
+          btn.classList.toggle('active', nowSaved);
+          const svg = btn.querySelector('svg');
+          if (svg) svg.setAttribute('fill', nowSaved ? 'currentColor' : 'none');
+        }
+      });
+    });
+
+    grid.querySelectorAll('.btn-card-buy').forEach(button => {
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        addToCart(button.getAttribute('data-id'), 'buy');
+      });
+    });
+
+    grid.querySelectorAll('.btn-card-rent').forEach(button => {
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        addToCart(button.getAttribute('data-id'), 'rent', 1);
+      });
+    });
+
+    grid.querySelectorAll('.book-card').forEach(card => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        const bookId = card.getAttribute('data-book-id');
+        const targetBook = books.find(b => b.id === bookId);
+        if (targetBook) {
+          openDetail(false, targetBook);
+        }
+      });
+    });
+  }
+
+  // Backward-compatibility aliases for existing calls throughout script
+  function renderFeaturedGrid() {
+    renderBrowseBooks();
+  }
+  function renderSearchResults() {
+    renderBrowseBooks();
+  }
+
+  // Wire search input & buttons
+  const browseSearchInput = document.getElementById('browse-search-input') || document.getElementById('dedicated-search-input');
+  const browseSearchClear = document.getElementById('browse-search-clear-btn') || document.getElementById('search-clear-btn');
+  const browseSearchSubmit = document.getElementById('browse-search-submit-btn') || document.getElementById('dedicated-search-submit-btn');
+  const browseResetBtn    = document.getElementById('browse-reset-btn') || document.getElementById('search-reset-btn');
+
+  if (browseSearchInput) {
+    browseSearchInput.addEventListener('input', () => {
+      activeBrowseQuery = browseSearchInput.value.trim();
+      if (browseSearchClear) browseSearchClear.style.display = activeBrowseQuery ? 'inline-flex' : 'none';
+      renderBrowseBooks();
+    });
+    browseSearchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') renderBrowseBooks();
+    });
+  }
+
+  if (browseSearchClear) {
+    browseSearchClear.addEventListener('click', () => {
+      activeBrowseQuery = '';
+      if (browseSearchInput) browseSearchInput.value = '';
+      browseSearchClear.style.display = 'none';
+      renderBrowseBooks();
+    });
+  }
+
+  if (browseSearchSubmit) {
+    browseSearchSubmit.addEventListener('click', () => {
+      if (browseSearchInput) activeBrowseQuery = browseSearchInput.value.trim();
+      renderBrowseBooks();
+    });
+  }
+
+  if (browseResetBtn) {
+    browseResetBtn.addEventListener('click', () => {
+      activeBrowseQuery = '';
+      activeBrowseGenre = 'all';
+      if (browseSearchInput) browseSearchInput.value = '';
+      if (browseSearchClear) browseSearchClear.style.display = 'none';
+      document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => {
+        c.classList.toggle('active', c.getAttribute('data-genre') === 'all');
+      });
+      renderBrowseBooks();
+    });
+  }
+
+  // Wire genre filter chips in Browse Books view
+  document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      activeBrowseGenre = chip.getAttribute('data-genre') || 'all';
+      document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      renderBrowseBooks();
+    });
+  });
+
+  // Wire Home Browse-by-Genre Tiles & Marquee
+  document.querySelectorAll('.genre-card, .genre-marquee-item').forEach(card => {
+    card.addEventListener('click', () => {
+      const g = card.getAttribute('data-genre');
+      if (g) {
+        activeBrowseGenre = g.toLowerCase();
+        switchView('browse');
+        document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => {
+          c.classList.toggle('active', c.getAttribute('data-genre') === activeBrowseGenre);
+        });
+        renderBrowseBooks();
+      }
+    });
+  });
+
+  // =========================================================================
+  // --- 24d. NAV LINK CLICK LISTENERS ---
+  // =========================================================================
   if (navHomeLink) {
     navHomeLink.addEventListener('click', (e) => {
       e.preventDefault();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      switchView('home');
+    });
+  }
+
+  if (navBrowseLink) {
+    navBrowseLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchView('browse');
+    });
+  }
+
+  if (navSearchLink) {
+    navSearchLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchView('browse');
+    });
+  }
+
+  if (navExploreLink) {
+    navExploreLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchView('browse');
     });
   }
 
   brandLogos.forEach(logo => {
     logo.addEventListener('click', (e) => {
       e.preventDefault();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      switchView('home');
     });
   });
-
-  if (navExploreLink) {
-    navExploreLink.addEventListener('click', (e) => {
-      e.preventDefault();
-      document.getElementById('featured-books-grid')?.scrollIntoView({ behavior: 'smooth' });
-    });
-  }
 
   if (footerCuratedLink) {
     footerCuratedLink.addEventListener('click', (e) => {
       e.preventDefault();
-      document.getElementById('featured-books-grid')?.scrollIntoView({ behavior: 'smooth' });
+      switchView('browse');
     });
   }
 
   if (footerRentalLink) {
     footerRentalLink.addEventListener('click', (e) => {
       e.preventDefault();
-      document.getElementById('shelf-container')?.scrollIntoView({ behavior: 'smooth' });
+      switchView('home');
+      setTimeout(() => {
+        document.getElementById('shelf-container')?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
     });
   }
 
   if (headerSearchBtn) {
     headerSearchBtn.addEventListener('click', () => {
-      if (bookSearchInput) {
-        bookSearchInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        setTimeout(() => bookSearchInput.focus(), 400);
-      }
+      switchView('browse');
+      setTimeout(() => {
+        const input = document.getElementById('browse-search-input') || document.getElementById('dedicated-search-input');
+        if (input) input.focus();
+      }, 150);
+    });
+  }
+
+  // Hero "Browse Books" CTA → Browse view
+  const heroBrowseCta = document.getElementById('hero-browse-cta') || document.getElementById('hero-explore-cta');
+  if (heroBrowseCta) {
+    heroBrowseCta.addEventListener('click', (e) => {
+      e.preventDefault();
+      switchView('browse');
     });
   }
 
@@ -3019,6 +4213,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (mobileNavBackdrop) mobileNavBackdrop.addEventListener('click', closeMobileNav);
 
   const mobHome = document.getElementById('mobile-nav-home');
+  const mobBrowse = document.getElementById('mobile-nav-browse') || document.getElementById('mobile-nav-explore');
+  const mobSearch = document.getElementById('mobile-nav-search');
   const mobExplore = document.getElementById('mobile-nav-explore');
   const mobSell = document.getElementById('mobile-nav-sell');
   const mobHunt = document.getElementById('mobile-nav-hunt');
@@ -3031,7 +4227,23 @@ document.addEventListener('DOMContentLoaded', () => {
     mobHome.addEventListener('click', (e) => {
       e.preventDefault();
       closeMobileNav();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      switchView('home');
+    });
+  }
+
+  if (mobBrowse) {
+    mobBrowse.addEventListener('click', (e) => {
+      e.preventDefault();
+      closeMobileNav();
+      switchView('browse');
+    });
+  }
+
+  if (mobSearch) {
+    mobSearch.addEventListener('click', (e) => {
+      e.preventDefault();
+      closeMobileNav();
+      switchView('browse');
     });
   }
 
@@ -3039,7 +4251,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mobExplore.addEventListener('click', (e) => {
       e.preventDefault();
       closeMobileNav();
-      document.getElementById('featured-books-grid')?.scrollIntoView({ behavior: 'smooth' });
+      switchView('browse');
     });
   }
 

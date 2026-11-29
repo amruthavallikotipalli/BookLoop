@@ -14,6 +14,10 @@
   <!-- BookLoop Design System Stylesheet -->
   <link rel="stylesheet" href="style.css"/>
 
+  <!-- Supabase JS Client & Config (Loaded before script.js) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="supabase-client.js" defer></script>
+
   <!-- Interactive Scripts (defer) -->
   <script src="books.js" defer></script>
   <script src="script.js" defer></script>
@@ -36,8 +40,8 @@
 
       <!-- Navigation Links -->
       <nav class="nav-links">
-        <a class="nav-link active" href="#" id="nav-home-link">Home</a>
-        <a class="nav-link" href="#featured-books" id="nav-explore-link">Explore Books</a>
+        <a class="nav-link active" href="#home" id="nav-home-link">Home</a>
+        <a class="nav-link" href="#browse" id="nav-browse-link">Browse Books</a>
         <a class="nav-link" href="#sell" id="nav-sell-link">Sell a Book</a>
         <a class="nav-link" href="#treasure-hunt" id="nav-hunt-link">Treasure Hunt</a>
       </nav>
@@ -124,13 +128,13 @@
     </div>
 
     <nav class="mobile-nav-links">
-      <a class="mobile-nav-item active" href="#" id="mobile-nav-home">
+      <a class="mobile-nav-item active" href="#home" id="mobile-nav-home">
         <img src="assets/stickers/home.png" alt="" class="sticker-icon mobile-sticker-img" />
         <span>Home</span>
       </a>
-      <a class="mobile-nav-item" href="#featured-books-grid" id="mobile-nav-explore">
+      <a class="mobile-nav-item" href="#browse" id="mobile-nav-browse">
         <img src="assets/stickers/books.png" alt="" class="sticker-icon mobile-sticker-img" />
-        <span>Explore Books</span>
+        <span>Browse Books</span>
       </a>
       <a class="mobile-nav-item" href="#sell" id="mobile-nav-sell">
         <img src="assets/stickers/gear.png" alt="" class="sticker-icon mobile-sticker-img" />
@@ -174,6 +178,73 @@
   <main class="main-content">
 
     <!-- =========================================================================
+         BROWSE BOOKS (Combined Search & Complete Catalogue View)
+         ========================================================================= -->
+    <section class="section-browse-books" id="browse-books-view" style="display: none;">
+      <div class="browse-books-inner">
+        <!-- Browse Books Header -->
+        <div class="browse-books-header">
+          <span class="section-eyebrow">✦ CATALOGUE ✦</span>
+          <h1 class="browse-books-title inflated-heading">Browse Books</h1>
+          <p class="browse-books-subtitle">Search and explore across 88+ community titles, authors, and genres.</p>
+        </div>
+
+        <!-- Prominent Search Bar (Y2K Glass Box) -->
+        <div class="search-view-bar-card glass-card">
+          <div class="search-input-field">
+            <img src="assets/stickers/search.png" alt="" class="sticker-icon search-input-sticker-img" />
+            <input id="browse-search-input" placeholder="Search by title, author, or genre (e.g. Naruto, Orwell, Sci-Fi)..." type="text" autocomplete="off" />
+            <button class="search-clear-btn" id="browse-search-clear-btn" type="button" aria-label="Clear search" style="display: none;">✕</button>
+          </div>
+          <button class="btn-search-submit btn-pill-glossy" id="browse-search-submit-btn" type="button">
+            <span>Search</span>
+            <span style="font-size: 14px;">✦</span>
+          </button>
+        </div>
+
+        <!-- Genre Selection Options -->
+        <div class="browse-genres-bar">
+          <span class="browse-genres-label">Filter by genre:</span>
+          <div class="browse-genre-chips" id="browse-genre-chips">
+            <button class="browse-genre-chip active" data-genre="all" type="button">All Genres</button>
+            <button class="browse-genre-chip" data-genre="fiction" type="button">Fiction</button>
+            <button class="browse-genre-chip" data-genre="non-fiction" type="button">Non-Fiction</button>
+            <button class="browse-genre-chip" data-genre="mystery" type="button">Mystery</button>
+            <button class="browse-genre-chip" data-genre="sci-fi" type="button">Sci-Fi</button>
+            <button class="browse-genre-chip" data-genre="self-help" type="button">Self-Help</button>
+            <button class="browse-genre-chip" data-genre="manga" type="button">Manga</button>
+            <button class="browse-genre-chip" data-genre="comics" type="button">Comics</button>
+            <button class="browse-genre-chip" data-genre="fantasy" type="button">Fantasy</button>
+            <button class="browse-genre-chip" data-genre="horror" type="button">Horror</button>
+            <button class="browse-genre-chip" data-genre="romance" type="button">Romance</button>
+            <button class="browse-genre-chip" data-genre="thriller" type="button">Thriller</button>
+            <button class="browse-genre-chip" data-genre="young-adult" type="button">Young Adult</button>
+            <button class="browse-genre-chip" data-genre="classics" type="button">Classics</button>
+            <button class="browse-genre-chip" data-genre="adventure" type="button">Adventure</button>
+          </div>
+        </div>
+
+        <!-- Results Counter & Status -->
+        <div class="browse-results-meta" id="browse-results-meta">
+          <span class="browse-count-text" id="browse-count-text">Showing all 88 catalogue volumes</span>
+        </div>
+
+        <!-- 6-Column Books Grid -->
+        <div class="books-grid" id="browse-books-grid">
+          <!-- Populated dynamically by script.js -->
+        </div>
+
+        <!-- Empty State -->
+        <div class="browse-empty-state" id="browse-empty-state" style="display: none;">
+          <img src="assets/stickers/books.png" alt="" class="sticker-icon" style="width: 56px; height: 56px; margin-bottom: 16px; opacity: 0.7;" />
+          <h3 class="empty-state-title">No books found</h3>
+          <p class="empty-state-desc" id="browse-empty-desc">We couldn't find any books matching your search. Try checking the spelling or selecting another genre filter.</p>
+          <button class="btn-pill-glossy empty-reset-btn" id="browse-reset-btn" type="button" style="margin-top: 16px; padding: 10px 24px; font-size: 13px;">View All Books</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- =========================================================================
          1. HERO SECTION (Transformed with 3D Shelf from shelf-hero-reference.png)
          ========================================================================= -->
     <section class="hero-section">
@@ -208,8 +279,8 @@
 
           <!-- Hero Action CTAs -->
           <div class="hero-cta-row">
-            <a href="#featured-books-grid" class="btn-explore-lime" id="hero-explore-cta">
-              <span>Explore Books</span>
+            <a href="#browse" class="btn-explore-lime" id="hero-browse-cta">
+              <span>Browse Books</span>
               <span class="cta-arrow">→</span>
             </a>
             <button class="btn-story-glass" id="hero-story-cta" type="button">
@@ -410,9 +481,18 @@
         <button class="genre-tab-btn" data-genre="mystery" type="button">MYSTERY</button>
         <button class="genre-tab-btn" data-genre="sci-fi" type="button">SCI-FI</button>
         <button class="genre-tab-btn" data-genre="self-help" type="button">SELF-HELP</button>
+        <button class="genre-tab-btn" data-genre="manga" type="button">MANGA</button>
+        <button class="genre-tab-btn" data-genre="comics" type="button">COMICS</button>
+        <button class="genre-tab-btn" data-genre="fantasy" type="button">FANTASY</button>
+        <button class="genre-tab-btn" data-genre="horror" type="button">HORROR</button>
+        <button class="genre-tab-btn" data-genre="romance" type="button">ROMANCE</button>
+        <button class="genre-tab-btn" data-genre="thriller" type="button">THRILLER</button>
+        <button class="genre-tab-btn" data-genre="young-adult" type="button">YOUNG ADULT</button>
+        <button class="genre-tab-btn" data-genre="classics" type="button">CLASSICS</button>
+        <button class="genre-tab-btn" data-genre="adventure" type="button">ADVENTURE</button>
       </nav>
 
-      <!-- THE 3D BOOKSHELF (36 Cuboids, Endless Loop, 3D Physical Rotation) -->
+      <!-- THE 3D BOOKSHELF (Full Catalogue, Endless Loop, 3D Physical Rotation) -->
       <section aria-label="BookLoop Bookshelf" class="hero-shelf-container" id="shelf-container">
         
         <!-- Left Navigation Arrow -->
@@ -435,11 +515,6 @@
           <button aria-label="Open Book Detail" class="hero-play-ring" id="hero-play-ring" type="button">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="7 4 19 12 7 20 7 4"></polygon></svg>
           </button>
-        </div>
-
-        <!-- Architectural Shelf Baseline Plank -->
-        <div class="shelf-baseline-plank">
-          <div class="shelf-plank-shadow"></div>
         </div>
       </section>
 
@@ -573,7 +648,7 @@
     <!-- =========================================================================
          3. BROWSE BY GENRE (8 Categories)
          ========================================================================= -->
-    <section class="section-browse-genres" id="explore">
+    <section class="section-browse-genres" id="browse-genres">
       <div class="section-header-row">
         <div>
           <span class="section-eyebrow">Genres</span>
@@ -687,255 +762,7 @@
       </div>
     </section>
 
-    <!-- =========================================================================
-         4. FEATURED BOOKS ("Stories Worth Sharing" - 6 CSS Cover Cards)
-         ========================================================================= -->
-    <section class="section-featured-books">
-      <div class="section-header-row">
-        <div>
-          <span class="section-eyebrow">Featured</span>
-          <h2 class="section-title">Stories Worth Sharing</h2>
-          <p class="section-desc">Popular pre-loved books from readers near you.</p>
-        </div>
-        <a class="view-all-link" href="#">
-          <span>View All 1,840 Active Listings</span>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
-        </a>
-      </div>
-
-      <!-- 6-Card Responsive Grid with Rich CSS Book Covers -->
-      <div class="books-grid" id="featured-books-grid">
-        
-        <!-- CARD 1: The Midnight Library -->
-        <div class="book-card">
-          <div>
-            <div class="book-card-cover cover-midnight-library">
-              <button aria-label="Add to wishlist" class="card-wishlist-btn" type="button">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-              </button>
-              <div class="cover-header-meta">
-                <span class="cover-header-tag">BOOKLOOP</span>
-                <span style="color: #deb05c;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-              </div>
-              <div class="cover-center-motif">
-                <div class="cover-icon-emblem" style="color: #deb05c; border-color: #deb05c66;">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path><circle cx="17" cy="6" r="1" fill="currentColor"></circle></svg>
-                </div>
-                <h4 class="cover-title" style="font-size: 17px;">The Midnight<br/>Library</h4>
-                <p class="cover-author">Matt Haig</p>
-              </div>
-              <div class="cover-footer-meta">
-                <span class="cover-edition-tag">Clothbound Hardcover</span>
-                <span class="cover-price-badge">₹299</span>
-              </div>
-            </div>
-            <div class="book-card-meta">
-              <div class="book-card-meta-row">
-                <span>Matt Haig</span>
-                <span class="book-condition-badge">LIKE NEW</span>
-              </div>
-              <h3 class="book-card-title">The Midnight Library</h3>
-              <p class="book-card-price">₹299 / ₹40 per week</p>
-            </div>
-          </div>
-          <div class="book-card-actions">
-            <button class="btn-card-buy" type="button">BUY</button>
-            <button class="btn-card-rent" type="button">RENT</button>
-          </div>
-        </div>
-
-        <!-- CARD 2: Atomic Habits -->
-        <div class="book-card">
-          <div>
-            <div class="book-card-cover cover-atomic-habits">
-              <button aria-label="Add to wishlist" class="card-wishlist-btn" type="button">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-              </button>
-              <div class="cover-header-meta">
-                <span class="cover-header-tag" style="color: #885117;">BOOKLOOP</span>
-                <span style="color: #d97c55;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-              </div>
-              <div class="cover-center-motif">
-                <div class="cover-icon-emblem" style="color: #d97c55; border-color: #d97c5566;">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3" fill="currentColor"></circle><ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(30 12 12)"></ellipse><ellipse cx="12" cy="12" rx="9" ry="3.5" transform="rotate(-30 12 12)"></ellipse></svg>
-                </div>
-                <h4 class="cover-title" style="font-size: 17px; color: #1b1c18;">Atomic Habits</h4>
-                <p class="cover-author" style="color: #414844;">James Clear</p>
-              </div>
-              <div class="cover-footer-meta" style="border-top-color: rgba(217,124,85,0.3);">
-                <span class="cover-edition-tag" style="color: #77766F;">Hardcover Edition</span>
-                <span class="cover-price-badge" style="color: #885117;">₹350</span>
-              </div>
-            </div>
-            <div class="book-card-meta">
-              <div class="book-card-meta-row">
-                <span>James Clear</span>
-                <span class="book-condition-badge">LIKE NEW</span>
-              </div>
-              <h3 class="book-card-title">Atomic Habits</h3>
-              <p class="book-card-price">₹350 / ₹50 per week</p>
-            </div>
-          </div>
-          <div class="book-card-actions">
-            <button class="btn-card-buy" type="button">BUY</button>
-            <button class="btn-card-rent" type="button">RENT</button>
-          </div>
-        </div>
-
-        <!-- CARD 3: The Silent Patient -->
-        <div class="book-card">
-          <div>
-            <div class="book-card-cover cover-silent-patient">
-              <button aria-label="Add to wishlist" class="card-wishlist-btn" type="button">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-              </button>
-              <div class="cover-header-meta">
-                <span class="cover-header-tag" style="color: #ba1a1a;">MYSTERY</span>
-                <span style="color: #ffdcc0;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-              </div>
-              <div class="cover-center-motif">
-                <div class="cover-icon-emblem" style="color: #ffdcc0; border-color: rgba(255,220,192,0.4);">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a5 5 0 0 0-5 5c0 2.5 1.5 4.5 3.5 5.5V17H9v3h6v-3h-1.5v-4.5C15.5 11.5 17 9.5 17 7a5 5 0 0 0-5-5z"></path></svg>
-                </div>
-                <h4 class="cover-title" style="font-size: 17px;">The Silent<br/>Patient</h4>
-                <p class="cover-author">Alex Michaelides</p>
-              </div>
-              <div class="cover-footer-meta" style="border-top-color: rgba(255,255,255,0.2);">
-                <span class="cover-edition-tag">Special Mystery Cut</span>
-                <span class="cover-price-badge" style="color: #ffdcc0;">₹250</span>
-              </div>
-            </div>
-            <div class="book-card-meta">
-              <div class="book-card-meta-row">
-                <span>Alex Michaelides</span>
-                <span class="book-condition-badge">GOOD</span>
-              </div>
-              <h3 class="book-card-title">The Silent Patient</h3>
-              <p class="book-card-price">₹250 / ₹35 per week</p>
-            </div>
-          </div>
-          <div class="book-card-actions">
-            <button class="btn-card-buy" type="button">BUY</button>
-            <button class="btn-card-rent" type="button">RENT</button>
-          </div>
-        </div>
-
-        <!-- CARD 4: Ikigai -->
-        <div class="book-card">
-          <div>
-            <div class="book-card-cover cover-ikigai">
-              <button aria-label="Add to wishlist" class="card-wishlist-btn" type="button">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-              </button>
-              <div class="cover-header-meta">
-                <span class="cover-header-tag" style="color: #60725a;">PHILOSOPHY</span>
-                <span style="color: #885117;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-              </div>
-              <div class="cover-center-motif">
-                <div class="cover-icon-emblem" style="color: #ba1a1a; border-color: rgba(186,26,26,0.3);">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3c-1.5 2-1 4 0 6 1-2 1.5-4 0-6z"></path><path d="M12 21c-1.5-2-1-4 0-6 1 2 1.5 4 0 6z"></path><path d="M3 12c2-1.5 4-1 6 0-2 1-4 1.5-6 0z"></path><path d="M21 12c-2-1.5-4-1-6 0 2 1 4 1.5 6 0z"></path><circle cx="12" cy="12" r="2.5" fill="currentColor"></circle></svg>
-                </div>
-                <h4 class="cover-title" style="font-size: 19px; color: #1b1c18; letter-spacing: 0.08em;">IKIGAI</h4>
-                <p class="cover-author" style="color: #414844;">Héctor García</p>
-              </div>
-              <div class="cover-footer-meta" style="border-top-color: rgba(0,0,0,0.1);">
-                <span class="cover-edition-tag" style="color: #77766F;">Parchment Hardcover</span>
-                <span class="cover-price-badge" style="color: #885117;">₹220</span>
-              </div>
-            </div>
-            <div class="book-card-meta">
-              <div class="book-card-meta-row">
-                <span>Héctor García</span>
-                <span class="book-condition-badge">LIKE NEW</span>
-              </div>
-              <h3 class="book-card-title">Ikigai</h3>
-              <p class="book-card-price">₹220 / ₹30 per week</p>
-            </div>
-          </div>
-          <div class="book-card-actions">
-            <button class="btn-card-buy" type="button">BUY</button>
-            <button class="btn-card-rent" type="button">RENT</button>
-          </div>
-        </div>
-
-        <!-- CARD 5: The Alchemist -->
-        <div class="book-card">
-          <div>
-            <div class="book-card-cover cover-the-alchemist">
-              <button aria-label="Add to wishlist" class="card-wishlist-btn" type="button">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-              </button>
-              <div class="cover-header-meta">
-                <span class="cover-header-tag" style="color: #2d1600;">CLASSIC</span>
-                <span style="color: #2d1600;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-              </div>
-              <div class="cover-center-motif">
-                <div class="cover-icon-emblem" style="color: #ffdcc0; border-color: rgba(255,220,192,0.4);">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4" fill="currentColor"></circle><path d="M2 19c4-4 8-1 12-4 3 2 6 3 8 4"></path><path d="M2 22h20"></path></svg>
-                </div>
-                <h4 class="cover-title" style="font-size: 17px; color: #2d1600;">The Alchemist</h4>
-                <p class="cover-author" style="color: #2d1600;">Paulo Coelho</p>
-              </div>
-              <div class="cover-footer-meta" style="border-top-color: rgba(45,22,0,0.25);">
-                <span class="cover-edition-tag" style="color: #2d1600;">Illustrated Edition</span>
-                <span class="cover-price-badge" style="color: #2d1600;">₹199</span>
-              </div>
-            </div>
-            <div class="book-card-meta">
-              <div class="book-card-meta-row">
-                <span>Paulo Coelho</span>
-                <span class="book-condition-badge">GOOD</span>
-              </div>
-              <h3 class="book-card-title">The Alchemist</h3>
-              <p class="book-card-price">₹199 / ₹25 per week</p>
-            </div>
-          </div>
-          <div class="book-card-actions">
-            <button class="btn-card-buy" type="button">BUY</button>
-            <button class="btn-card-rent" type="button">RENT</button>
-          </div>
-        </div>
-
-        <!-- CARD 6: Harry Potter -->
-        <div class="book-card">
-          <div>
-            <div class="book-card-cover cover-harry-potter">
-              <button aria-label="Add to wishlist" class="card-wishlist-btn" type="button">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
-              </button>
-              <div class="cover-header-meta">
-                <span class="cover-header-tag" style="color: #deb05c;">DELUXE</span>
-                <span style="color: #deb05c;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
-              </div>
-              <div class="cover-center-motif">
-                <div class="cover-icon-emblem" style="color: #deb05c; border-color: #deb05c66;">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"></path></svg>
-                </div>
-                <h4 class="cover-title" style="font-size: 17px; color: #ffdcc0;">Harry Potter</h4>
-                <p class="cover-author" style="color: #deb05c;">J.K. Rowling</p>
-              </div>
-              <div class="cover-footer-meta" style="border-top-color: rgba(222,176,92,0.3);">
-                <span class="cover-edition-tag">Gold Embossed</span>
-                <span class="cover-price-badge" style="color: #deb05c;">₹399</span>
-              </div>
-            </div>
-            <div class="book-card-meta">
-              <div class="book-card-meta-row">
-                <span>J.K. Rowling</span>
-                <span class="book-condition-badge">LIKE NEW</span>
-              </div>
-              <h3 class="book-card-title">Harry Potter</h3>
-              <p class="book-card-price">₹399 / ₹60 per week</p>
-            </div>
-          </div>
-          <div class="book-card-actions">
-            <button class="btn-card-buy" type="button">BUY</button>
-            <button class="btn-card-rent" type="button">RENT</button>
-          </div>
-        </div>
-
-      </div>
-    </section>
+    <!-- Section featured books removed (merged into Browse Books view) -->
 
     <!-- =========================================================================
          5. HOW BOOKLOOP WORKS (Circular Elegance - 3 Steps)
@@ -1285,7 +1112,12 @@
     <div class="sheet-inner">
       <!-- Sheet Brand Header -->
       <div class="sheet-header-brand">
-        <div style="display: flex; align-items: center; gap: 20px;">
+        <div class="sheet-header-nav">
+          <!-- Back to Home Button -->
+          <button class="sheet-back-home-btn" id="sheet-back-home-btn" type="button" aria-label="Back to Home">
+            <span class="sheet-back-arrow" aria-hidden="true">←</span>
+            <span>Back to Home</span>
+          </button>
           <!-- Close Button -->
           <button class="sheet-close-btn" id="sheet-close-btn" type="button" aria-label="Close book detail">
             <span>CLOSE</span>
@@ -1370,6 +1202,13 @@
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
               <span>100% Quality Guaranteed · Verified Spine Integrity · Free Carbon-Neutral Return</span>
             </div>
+          </div>
+
+          <div class="sheet-mask-wrap sheet-bottom-nav-wrap">
+            <button class="sheet-back-home-btn sheet-back-home-bottom-btn" id="sheet-back-home-bottom-btn" type="button" aria-label="Back to Home">
+              <span class="sheet-back-arrow" aria-hidden="true">←</span>
+              <span>Back to Home</span>
+            </button>
           </div>
         </div>
 

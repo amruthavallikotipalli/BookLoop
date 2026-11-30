@@ -20,10 +20,19 @@
 
   <!-- Interactive Scripts (defer) -->
   <script src="books.js" defer></script>
+  <script src="iridescence.js" defer></script>
+  <script src="book-globe.js" defer></script>
+  <script src="reflective-cover.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 
 <body>
+  <!-- =========================================================================
+       REACT BITS IRIDESCENCE (Liquid-Chrome WebGL2 Background)
+       ========================================================================= -->
+  <div id="iridescence-bg" class="iridescence-container" aria-hidden="true">
+    <canvas id="iridescence-canvas" class="iridescence-canvas"></canvas>
+  </div>
 
   <!-- =========================================================================
        HEADER (BookLoop Stitch Navigation)
@@ -224,6 +233,11 @@
           </div>
         </div>
 
+        <!-- Interactive 3D Book Globe for Books Discovery (Active when no search/filter) -->
+        <div id="book-globe-container" class="book-globe-wrapper">
+          <!-- Populated dynamically by book-globe.js -->
+        </div>
+
         <!-- Results Counter & Status -->
         <div class="browse-results-meta" id="browse-results-meta">
           <span class="browse-count-text" id="browse-count-text">Showing all 88 catalogue volumes</span>
@@ -356,11 +370,6 @@
               </svg>
             </div>
 
-            <!-- Sticky Note on Monitor -->
-            <div class="pc-sticker-sticky">
-              <span>GOOD BOOKS ALWAYS WIN ✦</span>
-            </div>
-
             <!-- Floating 3D Pink Heart -->
             <div class="pc-heart-3d">
               <svg viewBox="0 0 40 40" width="34" height="34">
@@ -397,16 +406,20 @@
 
             <!-- CRT Screen Bezel -->
             <div class="pc-bezel">
-              <div class="pc-crt-screen">
+              <div class="pc-crt-screen has-question">
                 <div class="pc-scanlines"></div>
                 <div class="pc-screen-glare"></div>
                 <!-- Glowing Pixel Smiley Face -->
-                <div class="pixel-smiley-face">
+                <div class="pixel-smiley-face" id="pod-face">
                   <svg viewBox="0 0 32 32" width="60" height="60">
-                    <rect x="7" y="6" width="5" height="11" rx="2" fill="#ccff00"/>
-                    <rect x="20" y="6" width="5" height="11" rx="2" fill="#ccff00"/>
+                    <rect class="pod-eye pod-eye-left" x="7" y="6" width="5" height="11" rx="2" fill="#ccff00"/>
+                    <rect class="pod-eye pod-eye-right" x="20" y="6" width="5" height="11" rx="2" fill="#ccff00"/>
                     <path d="M7 21h4v4h10v-4h4v7h-4v-3H11v3H7z" fill="#ccff00"/>
                   </svg>
+                </div>
+                <!-- POD In-Screen CRT Question Display -->
+                <div class="pod-screen-msg is-visible" id="pod-screen-msg" role="status" aria-live="polite">
+                  <span class="pod-screen-text" id="pod-screen-text">What's your mood today?</span>
                 </div>
               </div>
             </div>

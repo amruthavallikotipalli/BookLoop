@@ -554,12 +554,14 @@ document.addEventListener('DOMContentLoaded', () => {
   let currentSheetBook = null;
 
   function openDetail(instant = false, customBook = null) {
-    if (isOpen) return;
-    T = Math.round(T);
-    s = T;
-    isOpen = true;
-    document.body.classList.add('sheet-open');
-    if (customCursor) customCursor.classList.add('hidden-cursor');
+    if (isOpen && !customBook) return;
+    if (!isOpen) {
+      T = Math.round(T);
+      s = T;
+      isOpen = true;
+      document.body.classList.add('sheet-open');
+      if (customCursor) customCursor.classList.add('hidden-cursor');
+    }
 
     const book = customBook || books[activeBookIndex];
     if (!book) return;
@@ -580,16 +582,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const volNum = book.number ? book.number.replace('§ ', '') : '01';
     sheetAccessionId.textContent = `VOL. ${volNum} · 2026`;
 
-    // Populate sheet right-column cover card (Real cover with CSS fallback)
-    sheetCoverCard.className = `sheet-book-card ${book.coverClass || ''}`;
+    // Populate sheet right-column cover card (Real book cover with reflective surface lighting, NO card, NO frame)
+    sheetCoverCard.className = `sheet-book-card reflective-book-preview ${book.coverClass || ''}`;
     const accent = book.accentColor || '#deb05c';
     const hasRealCover = !!(book.cover && book.cover.trim() !== '');
     sheetCoverCard.innerHTML = `
       ${hasRealCover ? `
-        <img src="${encodeURI(book.cover)}" alt="${escapeHtml(book.title)} cover" class="sheet-real-cover" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-        <div class="book-cover-content sheet-fallback-cover" style="display: none; padding: 32px 28px 24px 32px;">
+        <div class="reflective-book-wrapper">
+          <img src="${encodeURI(book.cover)}" alt="${escapeHtml(book.title)} cover" class="sheet-real-cover reflective-book-cover-img" onerror="this.parentElement.style.display='none'; this.parentElement.nextElementSibling.style.display='flex';" />
+          <div class="reflective-lighting-surface" aria-hidden="true">
+            <div class="reflective-spine-crease"></div>
+            <div class="reflective-glare-layer"></div>
+            <div class="reflective-sweep-layer"></div>
+            <div class="reflective-sheen-layer"></div>
+          </div>
+        </div>
+        <div class="book-cover-content sheet-fallback-cover" style="display: none; padding: 32px 28px 24px 32px; background: linear-gradient(135deg, ${accent}33, #1a1a24);">
       ` : `
-        <div class="book-cover-content sheet-fallback-cover" style="display: flex; padding: 32px 28px 24px 32px;">
+        <div class="book-cover-content sheet-fallback-cover" style="display: flex; padding: 32px 28px 24px 32px; background: linear-gradient(135deg, ${accent}33, #1a1a24);">
       `}
         <div class="cover-header-meta" style="padding-bottom: 12px;">
           <span class="cover-header-tag" style="font-size: 11px;">BookLoop · ${book.number || '§ 01'}</span>
@@ -609,8 +619,12 @@ document.addEventListener('DOMContentLoaded', () => {
           <span class="cover-price-badge" style="font-size: 16px;">${book.buyPrice}</span>
         </div>
       </div>
-      <div class="cover-paper-stack" style="width: 5px;"></div>
     `;
+
+    // Attach reflective book cover controller
+    if (window.reflectiveCoverController) {
+      window.reflectiveCoverController.attach(sheetCoverCard, book);
+    }
 
     // Measure screen rect of active cover face
     const activeTape = tapeObjects.find(t => t.v === Math.round(s));
@@ -711,6 +725,9 @@ document.addEventListener('DOMContentLoaded', () => {
       detailSheet.setAttribute('aria-hidden', 'true');
       detailSheet.style.clipPath = 'none';
       detailSheet.style.transform = 'none';
+      if (window.reflectiveCoverController) {
+        window.reflectiveCoverController.stopLoop();
+      }
       isOpen = false;
       document.body.classList.remove('sheet-open');
       if (customCursor) customCursor.classList.remove('hidden-cursor');
@@ -730,6 +747,14 @@ document.addEventListener('DOMContentLoaded', () => {
       closeDetail();
     });
   }
+    window.closeBookDetail = closeDetail;
+  window.openBookDetailById = function(bookId) {
+    const targetBook = books.find(b => b.id === bookId || b.id === String(bookId));
+    if (targetBook) {
+      openDetail(false, targetBook);
+    }
+  };
+
   if (playRing) playRing.addEventListener('click', (e) => {
     e.stopPropagation();
     openDetail();
@@ -2031,7 +2056,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (heroBuyBtn) {
     heroBuyBtn.addEventListener('click', () => {
       const book = books[activeBookIndex];
-      if (book) addToCart(book.id, 'buy');
+      if (book) {
+        openDetail(false, book);
+      }
     });
   }
 
@@ -3829,6 +3856,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (viewName === 'browse') {
       renderBrowseBooks();
+    } else {
+      if (window.bookGlobeController) {
+        window.bookGlobeController.pause();
+      }
     }
 
     // Secondary and tertiary scroll-to-top passes to defeat asynchronous layout reflows
@@ -3880,6 +3911,31 @@ document.addEventListener('DOMContentLoaded', () => {
     const wishlist = getWishlist();
     const q = activeBrowseQuery.toLowerCase().trim();
     const genre = (activeBrowseGenre || 'all').toLowerCase();
+
+    // 3D Book Globe Toggle: When no search & genre='all', display Book Globe; otherwise stacked grid
+    const isDefaultBrowse = (!q && (genre === 'all' || !genre));
+    const globeContainer = document.getElementById('book-globe-container');
+    if (globeContainer) {
+      if (isDefaultBrowse) {
+        globeContainer.style.display = 'block';
+        if (window.bookGlobeController) {
+          window.bookGlobeController.resume();
+        }
+        grid.style.display = 'none';
+        if (countText && countText.parentElement) {
+          countText.parentElement.style.display = 'none';
+        }
+      } else {
+        globeContainer.style.display = 'none';
+        if (window.bookGlobeController) {
+          window.bookGlobeController.pause();
+        }
+        grid.style.display = 'grid';
+        if (countText && countText.parentElement) {
+          countText.parentElement.style.display = 'flex';
+        }
+      }
+    }
 
     let results = books.filter(b => {
       // 1. Genre filter
@@ -4359,5 +4415,181 @@ document.addEventListener('DOMContentLoaded', () => {
   } else if (window.location.hash === '#open-mobile-nav') {
     openMobileNav();
   }
+
+
+  // =========================================================================
+  // INTERACTIVE POD COMPANION (Blinking & Periodic Question Bubbles)
+  // =========================================================================
+  const podFace = document.getElementById('pod-face') || document.querySelector('.pixel-smiley-face');
+  const podBubble = document.getElementById('pod-screen-msg') || document.getElementById('pod-speech-bubble');
+  const podBubbleText = document.getElementById('pod-screen-text') || document.getElementById('pod-bubble-text');
+
+  const POD_QUESTIONS = [
+    "What's your mood today?",
+    "What are we reading lately?",
+    "Feeling adventurous today?",
+    "Romance or sci-fi tonight?",
+    "Found anything interesting today?",
+    "What's your next reading adventure?"
+  ];
+
+  let currentQuestionIndex = 0;
+  let blinkTimeoutId = null;
+  let bubbleTimeoutId = null;
+  let podCycleState = 'VISIBLE'; // 'VISIBLE' | 'HIDDEN'
+  let podCycleTimeRemaining = 60000;
+  let podCycleStartedAt = Date.now();
+  let isPodCycleRunning = true;
+
+  // 1. Natural Blinking System
+  function triggerPodBlink(onDone) {
+    if (!podFace) return;
+    podFace.classList.add('pod-blinking');
+    setTimeout(() => {
+      podFace.classList.remove('pod-blinking');
+      // Occasional natural double blink (25% chance)
+      if (Math.random() < 0.25) {
+        setTimeout(() => {
+          podFace.classList.add('pod-blinking');
+          setTimeout(() => {
+            podFace.classList.remove('pod-blinking');
+            if (typeof onDone === 'function') onDone();
+          }, 110);
+        }, 140);
+      } else {
+        if (typeof onDone === 'function') onDone();
+      }
+    }, 130);
+  }
+
+  function scheduleNextBlink() {
+    if (blinkTimeoutId) clearTimeout(blinkTimeoutId);
+    if (!isPodCycleRunning || document.hidden || podCycleState === "VISIBLE") return;
+
+    // Natural varied interval: 3.2 to 6.8 seconds
+    const interval = 3200 + Math.random() * 3600;
+    blinkTimeoutId = setTimeout(() => {
+      triggerPodBlink(() => {
+        if (podCycleState === "HIDDEN") scheduleNextBlink();
+      });
+    }, interval);
+  }
+
+  // 2. Question Speech Bubble System
+  function showNextPodQuestion() {
+    if (!podBubble || !podBubbleText) return;
+
+    const question = POD_QUESTIONS[currentQuestionIndex % POD_QUESTIONS.length];
+    currentQuestionIndex++;
+    podBubbleText.textContent = question;
+
+    // Swap: hide eyes, show question in eye area
+    const crtScreen = document.querySelector('.pc-crt-screen');
+    if (crtScreen) crtScreen.classList.add('has-question');
+    if (podFace) podFace.classList.add('pod-eyes-hidden');
+    podBubble.classList.add('is-visible');
+
+    podCycleState = 'VISIBLE';
+    podCycleTimeRemaining = 60000; // 1 minute
+    podCycleStartedAt = Date.now();
+
+    if (bubbleTimeoutId) clearTimeout(bubbleTimeoutId);
+    bubbleTimeoutId = setTimeout(() => {
+      hidePodQuestion();
+    }, podCycleTimeRemaining);
+  }
+
+  function hidePodQuestion() {
+    if (!podBubble) return;
+
+    podBubble.classList.remove('is-visible');
+    const crtScreen = document.querySelector('.pc-crt-screen');
+    if (crtScreen) crtScreen.classList.remove('has-question');
+    if (podFace) podFace.classList.remove('pod-eyes-hidden');
+
+    podCycleState = 'HIDDEN';
+    podCycleTimeRemaining = 300000; // 5 minutes
+    podCycleStartedAt = Date.now();
+
+    if (bubbleTimeoutId) clearTimeout(bubbleTimeoutId);
+    bubbleTimeoutId = setTimeout(() => {
+      triggerPodBlink(() => {
+        showNextPodQuestion();
+      });
+    }, podCycleTimeRemaining);
+  }
+
+  function pausePodCycle() {
+    isPodCycleRunning = false;
+    if (blinkTimeoutId) {
+      clearTimeout(blinkTimeoutId);
+      blinkTimeoutId = null;
+    }
+    if (bubbleTimeoutId) {
+      clearTimeout(bubbleTimeoutId);
+      bubbleTimeoutId = null;
+      const elapsed = Date.now() - podCycleStartedAt;
+      podCycleTimeRemaining = Math.max(1000, podCycleTimeRemaining - elapsed);
+    }
+  }
+
+  function resumePodCycle() {
+    if (isPodCycleRunning) return;
+    const isHome = !document.body.getAttribute('data-view') || document.body.getAttribute('data-view') === 'home';
+    if (!isHome || document.hidden) return;
+
+    isPodCycleRunning = true;
+    podCycleStartedAt = Date.now();
+    scheduleNextBlink();
+
+    if (bubbleTimeoutId) clearTimeout(bubbleTimeoutId);
+    bubbleTimeoutId = setTimeout(() => {
+      if (podCycleState === 'VISIBLE') {
+        hidePodQuestion();
+      } else {
+        showNextPodQuestion();
+      }
+    }, podCycleTimeRemaining);
+  }
+
+  // Hook into document visibilitychange
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      pausePodCycle();
+    } else {
+      resumePodCycle();
+    }
+  });
+
+  // Start POD when on Home view
+  if (podFace && podBubble) {
+    showNextPodQuestion();
+    scheduleNextBlink();
+  }
+
+  // Pause when navigating away from Home view, resume when returning
+  window.addEventListener('popstate', () => {
+    const isHome = !document.body.getAttribute('data-view') || document.body.getAttribute('data-view') === 'home';
+    if (isHome && !document.hidden) {
+      resumePodCycle();
+    } else {
+      pausePodCycle();
+    }
+  });
+
+  // Expose test helpers for debugging / testing
+  window.podCompanion = {
+    triggerBlink: triggerPodBlink,
+    showNextQuestion: showNextPodQuestion,
+    hideQuestion: hidePodQuestion,
+    getQuestions: () => [...POD_QUESTIONS],
+    getState: () => ({
+      state: podCycleState,
+      timeRemaining: podCycleTimeRemaining,
+      isRunning: isPodCycleRunning,
+      currentQuestion: podBubbleText ? podBubbleText.textContent : null,
+      isVisible: podBubble ? podBubble.classList.contains('is-visible') : false
+    })
+  };
 
 });

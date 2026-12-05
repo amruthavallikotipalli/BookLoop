@@ -965,6 +965,35 @@ select {
   transform: translateX(4px);
 }
 
+/* Handwritten Note with Arrow in Caveat */
+.hero-handwritten-note {
+  font-family: var(--font-handwritten);
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--hot-pink);
+  transform: rotate(-5deg);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  margin-left: 8px;
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.85);
+  user-select: none;
+}
+
+@media (max-width: 992px) {
+  .hero-handwritten-note {
+    margin-left: 0;
+    justify-content: center;
+  }
+}
+
+.hero-handwritten-note .note-arrow {
+  font-size: 26px;
+  transform: scaleX(-1) rotate(15deg);
+  display: inline-block;
+}
+
 /* Right Column: 3D Retro Computer, Slime, CD, 3D Cursor Arrow */
 .hero-objects-col {
   position: relative;
@@ -3381,25 +3410,15 @@ select {
 }
 
 .genres-grid {
-  display: grid;
-  grid-template-columns: repeat(1, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 18px;
-}
-
-@media (min-width: 640px) {
-  .genres-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (min-width: 1024px) {
-  .genres-grid {
-    grid-template-columns: repeat(4, 1fr);
-  }
 }
 
 .genre-card {
   position: relative;
+  flex: 0 0 100%;
   background: rgba(255, 255, 255, 0.88);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -3415,6 +3434,37 @@ select {
   overflow: hidden;
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06), inset 0 1.5px 1.5px #ffffff;
   transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (min-width: 640px) {
+  .genre-card {
+    flex: 0 0 calc((100% - 18px) / 2);
+  }
+}
+
+@media (min-width: 1024px) {
+  .genre-card {
+    flex: 0 0 calc((100% - 54px) / 4);
+  }
+}
+
+.genre-card.genre-card-page-hidden {
+  display: none !important;
+}
+
+@keyframes genrePageFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.genres-grid.is-paging .genre-card:not(.genre-card-page-hidden) {
+  animation: genrePageFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .genre-card:hover {
@@ -3465,141 +3515,6 @@ select {
   color: #64748b;
   margin-top: 4px;
   letter-spacing: 0.04em;
-}
-
-.genre-card-icon,
-.genre-card-text {
-  position: relative;
-  z-index: 2;
-}
-
-.genre-card-bg {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  overflow: hidden;
-  border-radius: inherit;
-}
-
-.genre-bg-cover {
-  position: absolute;
-  width: 68px;
-  height: 98px;
-  object-fit: cover;
-  border-radius: 10px;
-  border: 2px solid rgba(255, 255, 255, 0.95);
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.2);
-  opacity: 0.62;
-  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
-}
-
-.genre-bg-cover-primary {
-  top: 12px;
-  right: 10px;
-  transform: rotate(10deg);
-}
-
-.genre-bg-cover-secondary {
-  bottom: 10px;
-  left: 10px;
-  transform: rotate(-12deg);
-}
-
-.genre-card:hover .genre-bg-cover {
-  opacity: 0.82;
-}
-
-.genre-card:hover .genre-bg-cover-primary {
-  transform: rotate(6deg) scale(1.06);
-}
-
-.genre-card:hover .genre-bg-cover-secondary {
-  transform: rotate(-8deg) scale(1.06);
-}
-
-.genre-y2k-tag {
-  position: absolute;
-  top: 10px;
-  left: 12px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgba(255, 42, 133, 0.14);
-  color: #be185d;
-  border: 1px solid rgba(255, 42, 133, 0.35);
-}
-
-.genre-y2k-tag.comics-tag {
-  background: rgba(204, 255, 0, 0.85);
-  color: #0f172a;
-  border: 1.5px solid #0f172a;
-}
-
-/* Manga Card Visual Identity: Energetic Anime Speed-Lines + Pink/Lime Y2K Sheen */
-.genre-card-manga {
-  background: linear-gradient(135deg, rgba(255, 240, 248, 0.94) 0%, rgba(255, 255, 255, 0.9) 55%, rgba(244, 255, 214, 0.92) 100%);
-  border-color: rgba(255, 42, 133, 0.45);
-}
-
-.genre-card-manga::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.88) 24%, rgba(255, 255, 255, 0.08) 72%);
-}
-
-.manga-speed-burst {
-  position: absolute;
-  inset: -40%;
-  background: repeating-conic-gradient(
-    from 0deg,
-    rgba(255, 42, 133, 0.09) 0deg 6deg,
-    transparent 6deg 18deg
-  );
-  opacity: 0.9;
-}
-
-.genre-icon-manga {
-  background: linear-gradient(135deg, #fff0f7 0%, #f5ffcf 100%);
-  border-color: #ff2a85;
-}
-
-/* Comics Card Visual Identity: Halftone Dots + Crisp Panel Framing */
-.genre-card-comics {
-  background: linear-gradient(145deg, rgba(240, 249, 255, 0.94) 0%, rgba(255, 255, 255, 0.92) 52%, rgba(254, 243, 199, 0.92) 100%);
-  border-color: #0f172a;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08), inset 0 0 0 2px rgba(255, 255, 255, 0.9);
-}
-
-.genre-card-comics:hover {
-  box-shadow: 4px 10px 0 #ff2a85, 0 18px 38px rgba(15, 23, 42, 0.16);
-}
-
-.genre-card-comics::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.9) 24%, rgba(255, 255, 255, 0.08) 72%);
-}
-
-.comics-halftone-overlay {
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(rgba(15, 23, 42, 0.14) 1.4px, transparent 1.4px);
-  background-size: 9px 9px;
-}
-
-.genre-icon-comics {
-  background: linear-gradient(135deg, #ccff00 0%, #fef08a 100%);
-  border: 2px solid #0f172a;
 }
 
 /* ==========================================================================
@@ -7328,9 +7243,11 @@ gap: 14px;
     max-width: 100vw !important;
   }
 
-  /* Genre Cards Horizontally Scrollable */
+  /* Genre Cards Horizontally Scrollable within Active 7-Tile Page */
   .genres-grid {
     display: flex !important;
+    flex-wrap: nowrap !important;
+    justify-content: flex-start !important;
     overflow-x: auto !important;
     scroll-snap-type: x mandatory;
     -webkit-overflow-scrolling: touch;

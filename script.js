@@ -2289,16 +2289,52 @@ document.addEventListener('DOMContentLoaded', () => {
     return false;
   }
 
-  // Genre aisle navigation buttons (smooth scroll carousel on mobile)
+  // Genre aisle 7-tile carousel navigation buttons (Desktop, Tablet & Mobile)
   const genrePrev = document.getElementById('genre-prev');
   const genreNext = document.getElementById('genre-next');
-  const genresGrid = document.querySelector('.genres-grid');
+  const genresGrid = document.querySelector('#browse-genres .genres-grid');
+  const GENRE_PAGE_SIZE = 7;
+  let genreCarouselPage = 0;
+
+  function renderGenreCarouselPage(animate = false) {
+    if (!genresGrid) return;
+    const cards = Array.from(genresGrid.querySelectorAll('.genre-card'));
+    if (!cards.length) return;
+    const totalPages = Math.max(1, Math.ceil(cards.length / GENRE_PAGE_SIZE));
+    genreCarouselPage = ((genreCarouselPage % totalPages) + totalPages) % totalPages;
+    const startIdx = genreCarouselPage * GENRE_PAGE_SIZE;
+    const endIdx = startIdx + GENRE_PAGE_SIZE;
+
+    if (animate) {
+      genresGrid.classList.remove('is-paging');
+      void genresGrid.offsetWidth;
+      genresGrid.classList.add('is-paging');
+    }
+
+    cards.forEach((card, idx) => {
+      const inPage = idx >= startIdx && idx < endIdx;
+      card.classList.toggle('genre-card-page-hidden', !inPage);
+      card.setAttribute('aria-hidden', inPage ? 'false' : 'true');
+      if (inPage) {
+        card.classList.add('revealed');
+      }
+    });
+
+    if (animate && genresGrid.scrollLeft > 0) {
+      genresGrid.scrollTo({ left: 0, behavior: 'smooth' });
+    }
+  }
+
+  renderGenreCarouselPage(false);
+
   if (genrePrev && genreNext && genresGrid) {
     genrePrev.addEventListener('click', () => {
-      genresGrid.scrollBy({ left: -260, behavior: 'smooth' });
+      genreCarouselPage -= 1;
+      renderGenreCarouselPage(true);
     });
     genreNext.addEventListener('click', () => {
-      genresGrid.scrollBy({ left: 260, behavior: 'smooth' });
+      genreCarouselPage += 1;
+      renderGenreCarouselPage(true);
     });
   }
 

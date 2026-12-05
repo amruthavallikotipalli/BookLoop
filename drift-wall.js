@@ -33,12 +33,22 @@
       this.stage = null;
       this.plane = null;
       this.columns = [];
+      this.built = false;
+      this.vw = window.innerWidth;
+      this.isMobile = this.vw < 768;
+      this.isTablet = this.vw <= 1100;
+      this.motionMql = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      this.prefersReducedMotion = this.motionMql ? this.motionMql.matches : false;
       this.columnCount = this.getTargetColumnCount();
+      this.countPerHalf = this.getTargetCountPerHalf(this.columnCount);
 
       this.isRunning = false;
       this.isVisibleInViewport = true;
       this.rafId = null;
       this.lastTime = 0;
+      this.stageRect = null;
+      this.parallaxRafPending = false;
+      this.lastPlaneTransform = '';
 
       // Pointer parallax & hover slow-down state
       this.isHovered = false;
@@ -50,12 +60,19 @@
 
       this.observer = null;
       this.resizeTimer = null;
+      this.scrollInvalidateTimer = null;
 
       this.onPointerMove = this.onPointerMove.bind(this);
       this.onPointerEnter = this.onPointerEnter.bind(this);
       this.onPointerLeave = this.onPointerLeave.bind(this);
+      this.onContainerClick = this.onContainerClick.bind(this);
+      this.onContainerKeyDown = this.onContainerKeyDown.bind(this);
+      this.onImageLoadCapture = this.onImageLoadCapture.bind(this);
+      this.onImageErrorCapture = this.onImageErrorCapture.bind(this);
+      this.onScrollInvalidate = this.onScrollInvalidate.bind(this);
       this.onResize = this.onResize.bind(this);
       this.onVisibilityChange = this.onVisibilityChange.bind(this);
+      this.onMotionChange = this.onMotionChange.bind(this);
       this.render = this.render.bind(this);
 
       this.init();
@@ -79,17 +96,23 @@
 
     init() {
       if (!this.container) return;
-      this.buildWall();
       this.attachEvents();
       this.setupIntersectionObserver();
 
+      const hash = (window.location.hash || '').toLowerCase();
       const isBrowse = document.body.getAttribute('data-view') === 'browse' ||
-                       window.location.hash === '#browse' ||
-                       window.location.hash === '#explore' ||
-                       window.location.hash === '#search';
+                       hash.startsWith('#browse') ||
+                       hash.startsWith('#explore') ||
+                       hash.startsWith('#search');
       if (isBrowse) {
+        this.ensureBuilt();
         this.resume();
       }
+    }
+
+    ensureBuilt() {
+      if (this.built) return;
+      this.buildWall();
     }
 
     // Deterministically mix the full live catalogue so genres & series are evenly balanced,
@@ -177,16 +200,17 @@
       });
     }
 
-    buildTileMarkup(book) {
+    buildTileMarkup(book, eagerLoad = false) {
       const hasRealCover = !!(book.cover && book.cover.trim() !== '');
       const coverSrc = hasRealCover ? encodeURI(book.cover) : '';
       const accent = book.accentColor || '#ff4b82';
+      const loadAttr = eagerLoad ? 'eager' : 'lazy';
 
       return `
         <div class="drift-tile" data-book-id="${escapeHtml(book.id)}" tabindex="0" role="button" aria-label="${escapeHtml(book.title)} by ${escapeHtml(book.author)}">
           <div class="drift-tile-media">
             ${hasRealCover ? `
-              <img src="${coverSrc}" alt="${escapeHtml(book.title)} cover" class="drift-cover-img" decoding="async" onload="this.style.opacity='1'; if(this.nextElementSibling) this.nextElementSibling.style.display='none';" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+              <img src="${coverSrc}" alt="${escapeHtml(book.title)} cover" class="drift-cover-img" loading="${loadAttr}" decoding="async" />
               <div class="drift-fallback-cover" style="display: flex; background: linear-gradient(135deg, ${accent}66, #151926);">
                 <span class="drift-fallback-num">${escapeHtml(book.number || '§ 01')}</span>
                 <span class="drift-fallback-title">${escapeHtml(book.title)}</span>
@@ -218,6 +242,8 @@
       this.columnCount = this.getTargetColumnCount();
       this.countPerHalf = this.getTargetCountPerHalf(this.columnCount);
       this.columns = [];
+      this.stageRect = null;
+      this.lastPlaneTransform = '';
 
       // Ensure every column half easily exceeds the 3x stage height without excessive DOM cloning
       const countPerHalf = this.countPerHalf;
@@ -229,13 +255,14 @@
       let columnsHtml = '';
       for (let c = 0; c < this.columnCount; c++) {
         const colBooks = columnBooksList[c] || [];
-        const halfHtml = colBooks.map(b => this.buildTileMarkup(b)).join('');
+        const halfHtml = colBooks.map((b, idx) => this.buildTileMarkup(b, idx < 5)).join('');
+        const dupHtml = colBooks.map((b) => this.buildTileMarkup(b, false)).join('');
         // Duplicate the half sequence cleanly for an endless seamless loop
         columnsHtml += `
           <div class="drift-column" data-col="${c}">
             <div class="drift-track" data-track="${c}">
               <div class="drift-half" data-half="a">${halfHtml}</div>
-              <div class="drift-half" data-half="b" aria-hidden="true">${halfHtml}</div>
+              <div class="drift-half" data-half="b" aria-hidden="true">${dupHtml}</div>
             </div>
           </div>
         `;
@@ -271,6 +298,7 @@
         });
       });
 
+      this.built = true;
       this.measureLoopHeights();
       this.applyColumnTransforms();
     }
@@ -297,48 +325,92 @@
       }
     }
 
+    onContainerClick(e) {
+      const tile = e.target.closest('.drift-tile');
+      if (!tile) return;
+      const bookId = tile.getAttribute('data-book-id');
+      if (!bookId) return;
+
+      if (typeof window.openBookDetailById === 'function') {
+        window.openBookDetailById(bookId);
+      } else if (typeof window.openDetail === 'function') {
+        const book = this.books.find(b => b.id === bookId);
+        if (book) window.openDetail(false, book);
+      }
+    }
+
+    onContainerKeyDown(e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        const tile = e.target.closest('.drift-tile');
+        if (tile) {
+          e.preventDefault();
+          tile.click();
+        }
+      }
+    }
+
+    onImageLoadCapture(e) {
+      const img = e.target;
+      if (img && img.classList && img.classList.contains('drift-cover-img')) {
+        img.style.opacity = '1';
+        const fallback = img.nextElementSibling;
+        if (fallback) fallback.style.visibility = 'hidden';
+      }
+    }
+
+    onImageErrorCapture(e) {
+      const img = e.target;
+      if (img && img.classList && img.classList.contains('drift-cover-img')) {
+        img.style.visibility = 'hidden';
+        const fallback = img.nextElementSibling;
+        if (fallback) fallback.style.visibility = 'visible';
+      }
+    }
+
+    onScrollInvalidate() {
+      this.stageRect = null;
+    }
+
+    onMotionChange(e) {
+      this.prefersReducedMotion = !!(e && e.matches);
+      if (this.prefersReducedMotion) {
+        this.pause();
+      } else {
+        const isBrowse = document.body.getAttribute('data-view') === 'browse';
+        const isSearchEmpty = !document.getElementById('browse-search-input')?.value.trim();
+        if (isBrowse && isSearchEmpty && this.isVisibleInViewport && !document.hidden) {
+          this.resume();
+        }
+      }
+    }
+
     attachEvents() {
       // Event delegation on container prevents duplicate listeners across responsive rebuilds
       if (this.container) {
         this.container.addEventListener('pointermove', this.onPointerMove, { passive: true });
         this.container.addEventListener('pointerenter', this.onPointerEnter, { passive: true });
         this.container.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
-
-        // Book selection via click
-        this.container.addEventListener('click', (e) => {
-          const tile = e.target.closest('.drift-tile');
-          if (!tile) return;
-          const bookId = tile.getAttribute('data-book-id');
-          if (!bookId) return;
-
-          if (typeof window.openBookDetailById === 'function') {
-            window.openBookDetailById(bookId);
-          } else if (typeof window.openDetail === 'function') {
-            const book = this.books.find(b => b.id === bookId);
-            if (book) window.openDetail(false, book);
-          }
-        });
-
-        // Keyboard accessibility
-        this.container.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            const tile = e.target.closest('.drift-tile');
-            if (tile) {
-              e.preventDefault();
-              tile.click();
-            }
-          }
-        });
+        this.container.addEventListener('click', this.onContainerClick);
+        this.container.addEventListener('keydown', this.onContainerKeyDown);
+        this.container.addEventListener('load', this.onImageLoadCapture, true);
+        this.container.addEventListener('error', this.onImageErrorCapture, true);
       }
 
       window.addEventListener('resize', this.onResize, { passive: true });
+      window.addEventListener('scroll', this.onScrollInvalidate, { passive: true });
       document.addEventListener('visibilitychange', this.onVisibilityChange);
+      if (this.motionMql && this.motionMql.addEventListener) {
+        this.motionMql.addEventListener('change', this.onMotionChange);
+      }
     }
 
     onPointerMove(e) {
-      if (!this.stage || window.innerWidth < 768) return;
-      const rect = this.stage.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      if (!this.stage || this.isMobile || this.prefersReducedMotion) return;
+      if (!this.stageRect) {
+        this.stageRect = this.stage.getBoundingClientRect();
+      }
+      const rect = this.stageRect;
+      if (!rect || !rect.width || !rect.height) return;
 
       const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;  // -1 .. 1
       const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2; // -1 .. 1
@@ -349,8 +421,9 @@
     }
 
     onPointerEnter() {
-      if (window.innerWidth >= 768) {
+      if (!this.isMobile) {
         this.isHovered = true;
+        this.stageRect = this.stage ? this.stage.getBoundingClientRect() : null;
       }
     }
 
@@ -363,6 +436,11 @@
     onResize() {
       clearTimeout(this.resizeTimer);
       this.resizeTimer = setTimeout(() => {
+        this.vw = window.innerWidth;
+        this.isMobile = this.vw < 768;
+        this.isTablet = this.vw <= 1100;
+        this.stageRect = null;
+        if (!this.built) return;
         const neededCols = this.getTargetColumnCount();
         const neededHalf = this.getTargetCountPerHalf(neededCols);
         if (neededCols !== this.columnCount || neededHalf !== this.countPerHalf) {
@@ -408,12 +486,15 @@
 
     render(now) {
       if (!this.isRunning) return;
+      if (this.prefersReducedMotion || document.body.classList.contains('sheet-open')) {
+        this.pause();
+        return;
+      }
 
       const dt = this.lastTime ? Math.min(0.05, (now - this.lastTime) / 1000) : 1 / 60;
       this.lastTime = now;
 
-      const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      const targetScale = prefersReducedMotion ? 0.15 : (this.isHovered ? this.options.hoverTimeScale : 1.0);
+      const targetScale = this.isHovered ? this.options.hoverTimeScale : 1.0;
       this.timeScale += (targetScale - this.timeScale) * 0.08;
 
       // Lazy-measure loop heights once images/layout settle if needed
@@ -433,14 +514,14 @@
         col.element.style.transform = `translate3d(0px, ${(y * 10 | 0) / 10}px, 0px)`;
       }
 
-      // Smooth pointer parallax on the 3D wall plane
-      if (this.plane && window.innerWidth >= 768) {
+      // Smooth pointer parallax on the 3D wall plane (only write when changed)
+      if (this.plane && !this.isMobile) {
         const dx = this.targetParallaxX - this.currentParallaxX;
         const dy = this.targetParallaxY - this.currentParallaxY;
         if (Math.abs(dx) > 0.005 || Math.abs(dy) > 0.005) {
           this.currentParallaxX += dx * 0.08;
           this.currentParallaxY += dy * 0.08;
-          const isTablet = window.innerWidth <= 1100;
+          const isTablet = this.isTablet;
           const baseZ = isTablet ? -24 : -30;
           const baseTilt = isTablet ? 3 : this.options.tilt;
           const baseTurn = isTablet ? -7.5 : this.options.turn;
@@ -448,7 +529,11 @@
           const rx = (baseTilt + this.currentParallaxX).toFixed(2);
           const ry = (baseTurn + this.currentParallaxY).toFixed(2);
           const rz = baseRoll.toFixed(2);
-          this.plane.style.transform = `translate3d(0px, 0px, ${baseZ}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg)`;
+          const nextTf = `translate3d(0px, 0px, ${baseZ}px) rotateX(${rx}deg) rotateY(${ry}deg) rotateZ(${rz}deg)`;
+          if (nextTf !== this.lastPlaneTransform) {
+            this.lastPlaneTransform = nextTf;
+            this.plane.style.transform = nextTf;
+          }
         }
       }
 
@@ -456,7 +541,9 @@
     }
 
     resume() {
-      if (this.isRunning) return;
+      this.ensureBuilt();
+      if (this.isRunning || this.prefersReducedMotion || document.body.classList.contains('sheet-open')) return;
+      this.stageRect = null;
       this.measureLoopHeights();
       this.isRunning = true;
       this.lastTime = performance.now();
@@ -473,12 +560,26 @@
 
     destroy() {
       this.pause();
+      clearTimeout(this.resizeTimer);
       if (this.observer) {
         this.observer.disconnect();
         this.observer = null;
       }
+      if (this.container) {
+        this.container.removeEventListener('pointermove', this.onPointerMove);
+        this.container.removeEventListener('pointerenter', this.onPointerEnter);
+        this.container.removeEventListener('pointerleave', this.onPointerLeave);
+        this.container.removeEventListener('click', this.onContainerClick);
+        this.container.removeEventListener('keydown', this.onContainerKeyDown);
+        this.container.removeEventListener('load', this.onImageLoadCapture, true);
+        this.container.removeEventListener('error', this.onImageErrorCapture, true);
+      }
       window.removeEventListener('resize', this.onResize);
+      window.removeEventListener('scroll', this.onScrollInvalidate);
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
+      if (this.motionMql && this.motionMql.removeEventListener) {
+        this.motionMql.removeEventListener('change', this.onMotionChange);
+      }
     }
   }
 

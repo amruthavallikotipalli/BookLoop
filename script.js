@@ -132,7 +132,9 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         if (typeof buildShelf === 'function') buildShelf(books);
         if (typeof updateGenreTileCounts === 'function') updateGenreTileCounts();
-        renderFeaturedGrid();
+        if (document.body.getAttribute('data-view') === 'browse') {
+          renderBrowseBooks();
+        }
       }
     } catch (err) {
       console.warn('Network error loading listings:', err);
@@ -196,10 +198,36 @@ document.addEventListener('DOMContentLoaded', () => {
   let d = 168;
   let gap = 11;
 
+  let cachedStageTop = 0;
+  let cachedStageHeight = 390;
+  let cachedStageWidth = window.innerWidth;
+  let cachedWinWidth = window.innerWidth;
+  let cachedWinHeight = window.innerHeight;
+  let stageRectDirty = true;
+  let shelfLoopReady = false;
+  let lastTime = performance.now();
+  let shelfRafId = 0;
+  let isHeroVisible = true;
+  let lastCursorClass = '';
+  let lastCursorTransform = '';
+  let lastPlayTransform = '';
+  let lastPlayPointer = '';
+
+  function refreshStageMetrics() {
+    if (!shelfStage) return;
+    const rect = shelfStage.getBoundingClientRect();
+    cachedStageTop = rect.top;
+    cachedStageHeight = rect.height || (H + 70);
+    cachedStageWidth = rect.width || cachedWinWidth;
+    stageRectDirty = false;
+  }
+
   function measureDimensions() {
-    H = Math.min(window.innerHeight * 0.44, 340);
-    if (window.innerWidth < 768) {
-      H = Math.min(window.innerWidth * 0.58, 280);
+    cachedWinWidth = window.innerWidth;
+    cachedWinHeight = window.innerHeight;
+    H = Math.min(cachedWinHeight * 0.44, 340);
+    if (cachedWinWidth < 768) {
+      H = Math.min(cachedWinWidth * 0.58, 280);
     }
     H = Math.max(250, H);
     ws = H * 142 / 840;
@@ -209,14 +237,25 @@ document.addEventListener('DOMContentLoaded', () => {
     shelfStage.style.setProperty('--H', `${H}px`);
     shelfStage.style.setProperty('--ws', `${ws}px`);
     shelfStage.style.setProperty('--d', `${d}px`);
+    stageRectDirty = true;
+    if (shelfLoopReady && typeof wakeShelfLoop === 'function') wakeShelfLoop();
   }
   measureDimensions();
-  window.addEventListener('resize', measureDimensions);
+
+  let shelfResizeTimer = 0;
   window.addEventListener('resize', () => {
-    if (typeof updateGenreTabIndicator === 'function') {
-      updateGenreTabIndicator(activeGenre, false);
-    }
-  });
+    clearTimeout(shelfResizeTimer);
+    shelfResizeTimer = setTimeout(() => {
+      measureDimensions();
+      if (typeof updateGenreTabIndicator === 'function') {
+        updateGenreTabIndicator(activeGenre, false, true);
+      }
+    }, 100);
+  }, { passive: true });
+
+  window.addEventListener('scroll', () => {
+    stageRectDirty = true;
+  }, { passive: true });
 
   // Motion engine variables
   // Start on Midnight Library if found, or first book, centered in middle copy
@@ -342,16 +381,20 @@ document.addEventListener('DOMContentLoaded', () => {
         <span class="spine-badge">BOOKLOOP</span>
       </div>
     `;
+    spFace.appendChild(slot.spShade);
 
     const cvFace = slot.cvFace;
     cvFace.className = `face cv ${book.coverClass || ''}`;
     const hasRealCover = !!(book.cover && book.cover.trim() !== '');
     const safeCover = hasRealCover ? encodeURI(book.cover) : '';
     const accent = book.accentColor || '#deb05c';
+    const isNearCenter = Math.abs(v - s) <= 6;
+    const coverLoadAttr = isNearCenter ? 'eager' : 'lazy';
+    const coverPriorityAttr = Math.abs(v - s) <= 0.6 ? ' fetchpriority="high"' : '';
 
     cvFace.innerHTML = `
       ${hasRealCover ? `
-        <img src="${safeCover}" alt="${escapeHtml(book.title)} cover" class="book-real-cover" loading="eager" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+        <img src="${safeCover}" alt="${escapeHtml(book.title)} cover" class="book-real-cover" loading="${coverLoadAttr}" decoding="async"${coverPriorityAttr} onerror="this.style.visibility='hidden'; this.nextElementSibling.style.display='flex';" />
         <div class="book-cover-content" style="display: none;">
       ` : `
         <div class="book-cover-content" style="display: flex;">
@@ -376,6 +419,7 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
       <div class="cover-paper-stack"></div>
     `;
+    cvFace.appendChild(slot.cvShade);
   }
 
   function createTapeSlot() {
@@ -384,8 +428,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const spFace = document.createElement('div');
     spFace.className = 'face sp';
+    const spShade = document.createElement('div');
+    spShade.className = 'face-shade';
+    spFace.appendChild(spShade);
+
     const cvFace = document.createElement('div');
     cvFace.className = 'face cv';
+    const cvShade = document.createElement('div');
+    cvShade.className = 'face-shade';
+    cvFace.appendChild(cvShade);
 
     tapeEl.appendChild(spFace);
     tapeEl.appendChild(cvFace);
@@ -399,20 +450,31 @@ document.addEventListener('DOMContentLoaded', () => {
       book: null,
       spFace,
       cvFace,
+      spShade,
+      cvShade,
       lift: 0,
       targetLift: 0,
-      r: 0
+      r: 0,
+      lastVis: '',
+      lastTransform: '',
+      lastZ: '',
+      lastSpShade: '',
+      lastCvShade: ''
     };
 
     tapeEl.addEventListener('pointerenter', () => {
       hoveredTapeObj = tapeObj;
       if (Math.abs(tapeObj.r) > 0.5) {
         tapeObj.targetLift = 1;
+        wakeShelfLoop();
       }
     });
     tapeEl.addEventListener('pointerleave', () => {
       if (hoveredTapeObj === tapeObj) hoveredTapeObj = null;
-      tapeObj.targetLift = 0;
+      if (tapeObj.targetLift !== 0) {
+        tapeObj.targetLift = 0;
+        wakeShelfLoop();
+      }
     });
 
     tapeEl.addEventListener('click', () => {
@@ -480,6 +542,10 @@ document.addEventListener('DOMContentLoaded', () => {
     activeBookIndex = mappedIdx !== -1 ? mappedIdx : 0;
     if (typeof setInitialCaption === 'function' && activeBook) {
       setInitialCaption(activeBook);
+    }
+    if (shelfLoopReady && typeof wakeShelfLoop === 'function') {
+      tick(performance.now());
+      wakeShelfLoop();
     }
   }
 
@@ -573,32 +639,55 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   setInitialCaption(books[activeBookIndex]);
 
-  // --- 7. GENRE TABS & SLIDING INDICATOR ---
-  function updateGenreTabIndicator(genre, animate = true) {
-    let targetTab = null;
+  // --- 7. GENRE TABS & SLIDING INDICATOR (CACHED METRICS = ZERO FORCED REFLOW) ---
+  let tabMetricsMap = new Map();
+  let lastActiveTabBtn = null;
+
+  function cacheGenreTabMetrics() {
+    const nextMap = new Map();
     genreTabs.forEach(tab => {
       const g = tab.getAttribute('data-genre');
-      if (g === genre) {
-        targetTab = tab;
-        tab.classList.add('active');
-      } else {
-        tab.classList.remove('active');
+      if (g) {
+        nextMap.set(g, {
+          el: tab,
+          width: tab.offsetWidth || 64,
+          left: tab.offsetLeft || 3
+        });
       }
     });
+    tabMetricsMap = nextMap;
+  }
 
-    if (targetTab && tabIndicator) {
-      if (!animate) {
-        tabIndicator.classList.remove('ready');
-      } else {
-        tabIndicator.classList.add('ready');
+  function updateGenreTabIndicator(genre, animate = true, forceRemeasure = false) {
+    if (forceRemeasure || !tabMetricsMap.size) {
+      cacheGenreTabMetrics();
+    }
+    const targetInfo = tabMetricsMap.get(genre);
+    if (targetInfo) {
+      if (lastActiveTabBtn && lastActiveTabBtn !== targetInfo.el) {
+        lastActiveTabBtn.classList.remove('active');
       }
-      tabIndicator.style.width = `${targetTab.offsetWidth || 64}px`;
-      tabIndicator.style.transform = `translateX(${targetTab.offsetLeft || 3}px)`;
+      if (!targetInfo.el.classList.contains('active')) {
+        targetInfo.el.classList.add('active');
+      }
+      lastActiveTabBtn = targetInfo.el;
+      if (tabIndicator) {
+        if (!animate) {
+          tabIndicator.classList.remove('ready');
+        } else if (!tabIndicator.classList.contains('ready')) {
+          tabIndicator.classList.add('ready');
+        }
+        tabIndicator.style.width = `${targetInfo.width}px`;
+        tabIndicator.style.transform = `translateX(${targetInfo.left}px)`;
+      }
     }
   }
 
   // Set initial tab indicator synchronously without animation
   updateGenreTabIndicator('all', false);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => updateGenreTabIndicator(activeGenre, false, true));
+  }
   requestAnimationFrame(() => {
     tabIndicator.classList.add('ready');
   });
@@ -647,6 +736,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (diff > M / 2) diff -= M;
     if (diff < -M / 2) diff += M;
     T = Math.round(s) + diff;
+    if (typeof wakeShelfLoop === 'function') wakeShelfLoop();
   }
   window.jumpToBookIndex = jumpToBookIndex;
 
@@ -666,6 +756,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const book = customBook || books[activeBookIndex];
     if (!book) return;
     currentSheetBook = book;
+
+    if (window.iridescenceController && typeof window.iridescenceController.pause === 'function') {
+      window.iridescenceController.pause();
+    }
+    if (window.driftWallController) {
+      window.driftWallController.pause();
+    }
 
     // Populate sheet texts
     sheetBookTitle.textContent = book.fullTitle || book.title;
@@ -831,6 +928,15 @@ document.addEventListener('DOMContentLoaded', () => {
       isOpen = false;
       document.body.classList.remove('sheet-open');
       if (customCursor) customCursor.classList.remove('hidden-cursor');
+      if (window.iridescenceController) window.iridescenceController.wake();
+      if (document.body.getAttribute('data-view') === 'browse') {
+        const q = document.getElementById('browse-search-input')?.value.trim();
+        const activeChip = document.querySelector('.browse-genre-chip.active')?.getAttribute('data-genre') || 'all';
+        if (!q && activeChip === 'all' && window.driftWallController) {
+          window.driftWallController.resume();
+        }
+      }
+      wakeShelfLoop();
     };
   }
 
@@ -861,32 +967,33 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // --- 9. POINTER & CURSOR TRACKING ---
+  let lastPointerTarget = null;
+  let cursorHiddenByOverlay = false;
+
   window.addEventListener('pointermove', (e) => {
     mx = e.clientX;
     my = e.clientY;
 
-    const target = e.target;
-    isHoveringInteractive = !!(target.closest('button') || target.closest('a') || target.closest('select') || target.closest('input'));
-
-    const isInsideDrawerOrModal = !!(
-      target.closest('.slide-drawer') ||
-      target.closest('.checkout-modal') ||
-      target.closest('.book-detail-sheet') ||
-      target.closest('.drawer-backdrop') ||
-      target.closest('.checkout-modal-backdrop') ||
-      document.body.classList.contains('drawer-open') ||
-      document.body.classList.contains('modal-open') ||
-      document.body.classList.contains('sheet-open')
-    );
-
-    if (customCursor) {
-      if (isInsideDrawerOrModal) {
-        customCursor.classList.add('hidden-cursor');
-      } else {
-        customCursor.classList.remove('hidden-cursor');
-      }
+    if (isDragging) {
+      const dx = mx - dragStartX;
+      dragDistance = Math.abs(dx);
+      T = dragT0 - dx / (ws + gap);
     }
-  });
+
+    const target = e.target;
+    if (target !== lastPointerTarget) {
+      lastPointerTarget = target;
+      isHoveringInteractive = !!(target && target.closest('button, a, select, input'));
+      cursorHiddenByOverlay = !!(
+        (target && target.closest('.slide-drawer, .checkout-modal, .book-detail-sheet, .drawer-backdrop, .checkout-modal-backdrop')) ||
+        document.body.classList.contains('drawer-open') ||
+        document.body.classList.contains('modal-open') ||
+        document.body.classList.contains('sheet-open')
+      );
+    }
+
+    wakeShelfLoop();
+  }, { passive: true });
 
   // Track pointer on fine pointers
   document.addEventListener('pointerdown', (e) => {
@@ -897,14 +1004,8 @@ document.addEventListener('DOMContentLoaded', () => {
       dragStartX = e.clientX;
       dragT0 = T;
       dragDistance = 0;
+      wakeShelfLoop();
     }
-  });
-
-  window.addEventListener('pointermove', (e) => {
-    if (!isDragging) return;
-    const dx = e.clientX - dragStartX;
-    dragDistance = Math.abs(dx);
-    T = dragT0 - dx / (ws + gap);
   });
 
   window.addEventListener('pointerup', () => {
@@ -915,6 +1016,7 @@ document.addEventListener('DOMContentLoaded', () => {
         dragJustEnded = true;
         setTimeout(() => { dragJustEnded = false; }, 100);
       }
+      wakeShelfLoop();
     }
   });
 
@@ -922,6 +1024,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isDragging) {
       isDragging = false;
       T = Math.round(T);
+      wakeShelfLoop();
     }
   });
 
@@ -948,6 +1051,7 @@ document.addEventListener('DOMContentLoaded', () => {
     touchDistance = Math.abs(dx);
     if (touchDistance > 6) {
       T = touchT0 - dx / (ws + gap);
+      wakeShelfLoop();
     }
   }, { passive: true });
 
@@ -959,6 +1063,7 @@ document.addEventListener('DOMContentLoaded', () => {
         dragJustEnded = true;
         setTimeout(() => { dragJustEnded = false; }, 120);
       }
+      wakeShelfLoop();
     }
   });
 
@@ -966,6 +1071,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isTouching) {
       isTouching = false;
       T = Math.round(T);
+      wakeShelfLoop();
     }
   });
 
@@ -1029,16 +1135,18 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     T += (delta / (ws + gap)) * 0.45;
+    wakeShelfLoop();
 
     clearTimeout(wheelSnapTimer);
     wheelSnapTimer = setTimeout(() => {
       T = Math.round(T);
+      wakeShelfLoop();
     }, 160);
   }, { passive: false });
 
   // Arrow buttons
-  if (prevBtn) prevBtn.addEventListener('click', () => { T = Math.round(T) - 1; });
-  if (nextBtn) nextBtn.addEventListener('click', () => { T = Math.round(T) + 1; });
+  if (prevBtn) prevBtn.addEventListener('click', () => { T = Math.round(T) - 1; wakeShelfLoop(); });
+  if (nextBtn) nextBtn.addEventListener('click', () => { T = Math.round(T) + 1; wakeShelfLoop(); });
 
   // Keyboard navigation
   window.addEventListener('keydown', (e) => {
@@ -1051,54 +1159,96 @@ document.addEventListener('DOMContentLoaded', () => {
       openDetail();
     } else if (e.key === 'ArrowLeft' && !isOpen) {
       T = Math.round(T) - 1;
+      wakeShelfLoop();
     } else if (e.key === 'ArrowRight' && !isOpen) {
       T = Math.round(T) + 1;
+      wakeShelfLoop();
     }
   });
 
-  // --- 10. REQUEST ANIMATION FRAME PHYSICS LOOP ---
-  let lastTime = performance.now();
+  // --- 10. DEMAND-DRIVEN, IDLE-SLEEPING REQUEST ANIMATION FRAME PHYSICS LOOP ---
+  shelfLoopReady = true;
+
+  function wakeShelfLoop() {
+    if (shelfRafId || document.hidden) return;
+    lastTime = performance.now();
+    shelfRafId = requestAnimationFrame(tick);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (shelfRafId) {
+        cancelAnimationFrame(shelfRafId);
+        shelfRafId = 0;
+      }
+    } else {
+      stageRectDirty = true;
+      wakeShelfLoop();
+    }
+  });
+
+  function setCursorClass(nextClass) {
+    if (!customCursor || nextClass === lastCursorClass) return;
+    lastCursorClass = nextClass;
+    customCursor.className = nextClass;
+  }
 
   function tick(now) {
+    shelfRafId = 0;
+    if (document.hidden) return;
+
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
 
     // Spring physics for scroll s towards target T
     const k = isDragging ? 18 : 5.2;
     s += (T - s) * (1 - Math.exp(-k * dt));
-
-    if (Math.abs(T - s) < 1e-4 && !isDragging) {
+    const scrollMoving = Math.abs(T - s) >= 1e-4 || isDragging;
+    if (!scrollMoving) {
       s = T;
     }
 
     const M = shelfBooks.length;
-    if (M === 0) {
-      requestAnimationFrame(tick);
-      return;
+    if (M === 0) return;
+
+    // Smooth custom cursor even across views (only mutate style when moved)
+    const dcx = mx - cx;
+    const dcy = my - cy;
+    const cursorMoving = Math.abs(dcx) > 0.05 || Math.abs(dcy) > 0.05;
+    if (cursorMoving) {
+      const cFactor = 1 - Math.exp(-16 * dt);
+      cx += dcx * cFactor;
+      cy += dcy * cFactor;
+    } else {
+      cx = mx;
+      cy = my;
+    }
+    const nextCursorTf = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)`;
+    if (customCursor && nextCursorTf !== lastCursorTransform) {
+      lastCursorTransform = nextCursorTf;
+      customCursor.style.transform = nextCursorTf;
     }
 
-    // Smooth custom cursor even across views
-    cx += (mx - cx) * (1 - Math.exp(-16 * dt));
-    cy += (my - cy) * (1 - Math.exp(-16 * dt));
-    customCursor.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0)`;
-
     const currentView = document.body.getAttribute('data-view');
+    const overlayActive = (
+      isOpen ||
+      cursorHiddenByOverlay ||
+      document.body.classList.contains('drawer-open') ||
+      document.body.classList.contains('modal-open') ||
+      document.body.classList.contains('sheet-open')
+    );
+
     if (currentView && currentView !== 'home') {
-      const hideCur = (
-        isOpen ||
-        document.body.classList.contains('drawer-open') ||
-        document.body.classList.contains('modal-open') ||
-        document.body.classList.contains('sheet-open') ||
-        customCursor.classList.contains('hidden-cursor')
-      );
-      if (hideCur) {
-        customCursor.className = 'custom-cursor hidden-cursor';
+      if (overlayActive) {
+        setCursorClass('custom-cursor hidden-cursor');
       } else if (isHoveringInteractive) {
-        customCursor.className = 'custom-cursor state-btn';
+        setCursorClass('custom-cursor state-btn');
       } else {
-        customCursor.className = 'custom-cursor';
+        setCursorClass('custom-cursor');
       }
-      requestAnimationFrame(tick);
+      if (cursorMoving) {
+        shelfRafId = requestAnimationFrame(tick);
+      }
       return;
     }
 
@@ -1125,123 +1275,159 @@ document.addEventListener('DOMContentLoaded', () => {
       syncTabWithBook(books[activeBookIndex]);
     }
 
-    // Tilt towards cursor on open cover
-    const stageRect = shelfStage.getBoundingClientRect();
-    const shelfCenterX = window.innerWidth / 2;
-    const shelfCenterY = stageRect.top + stageRect.height / 2;
+    // Read cached stage geometry ONLY if invalidated (eliminates per-frame forced reflow)
+    if (stageRectDirty) {
+      refreshStageMetrics();
+    }
+    const shelfCenterX = cachedWinWidth / 2;
+    const shelfCenterY = cachedStageTop + cachedStageHeight / 2;
 
     const onCover = (
+      isHeroVisible &&
       Math.abs(mx - shelfCenterX) < (0.55 * d) &&
       Math.abs(my - shelfCenterY) < (0.55 * H) &&
       !isOpen &&
       Math.abs(T - s) < 0.35
     );
 
-    if (onCover) {
-      const targetTiltY = ((mx - shelfCenterX) / (0.55 * d)) * 9;
-      const targetTiltX = -((my - shelfCenterY) / (H * 0.5)) * 6;
-      tiltY += (targetTiltY - tiltY) * (1 - Math.exp(-7 * dt));
-      tiltX += (targetTiltX - tiltX) * (1 - Math.exp(-7 * dt));
+    const targetTiltY = onCover
+      ? ((mx - shelfCenterX) / (0.55 * d)) * 9
+      : ((mx - shelfCenterX) / Math.max(1, cachedWinWidth)) * 5;
+    const targetTiltX = onCover
+      ? -((my - shelfCenterY) / (H * 0.5)) * 6
+      : 0;
+
+    const tiltMoving = Math.abs(targetTiltY - tiltY) > 0.01 || Math.abs(targetTiltX - tiltX) > 0.01;
+    if (tiltMoving) {
+      const tFactor = 1 - Math.exp(-7 * dt);
+      tiltY += (targetTiltY - tiltY) * tFactor;
+      tiltX += (targetTiltX - tiltX) * tFactor;
     } else {
-      const targetTiltY = ((mx - shelfCenterX) / window.innerWidth) * 5;
-      tiltY += (targetTiltY - tiltY) * (1 - Math.exp(-7 * dt));
-      tiltX += (0 - tiltX) * (1 - Math.exp(-7 * dt));
+      tiltY = targetTiltY;
+      tiltX = targetTiltX;
     }
 
-    // Custom cursor state update
-    const isHiddenCursor = (
-      isOpen ||
-      document.body.classList.contains('drawer-open') ||
-      document.body.classList.contains('modal-open') ||
-      document.body.classList.contains('sheet-open') ||
-      customCursor.classList.contains('hidden-cursor')
-    );
-
-    if (isHiddenCursor) {
-      customCursor.className = 'custom-cursor hidden-cursor';
+    // Custom cursor state update (writes className only on change)
+    if (overlayActive) {
+      setCursorClass('custom-cursor hidden-cursor');
     } else if (onCover) {
-      customCursor.className = 'custom-cursor state-view';
+      setCursorClass('custom-cursor state-view');
     } else if (isHoveringInteractive) {
-      customCursor.className = 'custom-cursor state-btn';
+      setCursorClass('custom-cursor state-btn');
     } else if (hoveredTapeObj && Math.abs(hoveredTapeObj.r) > 0.5) {
-      customCursor.className = 'custom-cursor state-spine';
+      setCursorClass('custom-cursor state-spine');
     } else {
-      customCursor.className = 'custom-cursor';
+      setCursorClass('custom-cursor');
     }
 
-    // Play ring scale animation (shelf-hero-spec.md Section 4: pops in when shelf settles, hides when moving or open)
+    // Update Floating Play Ring on active cover (once, only when changed)
     if (playRing) {
       const playScale = isOpen ? 0 : smoothstep(Math.max(0, 1 - Math.abs(T - s) * 3));
-      playRing.style.transform = `translate(-50%, -50%) scale(${playScale.toFixed(3)})`;
-      playRing.style.pointerEvents = playScale > 0.1 ? 'auto' : 'none';
+      const nextPlayTf = `translate(-50%, -50%) scale(${playScale.toFixed(3)})`;
+      const nextPlayPtr = playScale > 0.5 ? 'auto' : 'none';
+      if (nextPlayTf !== lastPlayTransform) {
+        lastPlayTransform = nextPlayTf;
+        playRing.style.transform = nextPlayTf;
+      }
+      if (nextPlayPtr !== lastPlayPointer) {
+        lastPlayPointer = nextPlayPtr;
+        playRing.style.pointerEvents = nextPlayPtr;
+      }
     }
 
-    // Update each of the visible virtualized tapes in 3D space
-    const W = shelfStage.clientWidth;
-    const totalSmallTapes = 3 * M;
+    // Update 3D shelf tapes ONLY if shelf is in view and moving/settling or initial pass
+    let liftMoving = false;
+    if (isHeroVisible || scrollMoving) {
+      const W = cachedStageWidth || cachedWinWidth;
+      const totalSmallTapes = 3 * M;
+      const liftFactor = 1 - Math.exp(-12 * dt);
 
-    for (let j = 0; j < tapeObjects.length; j++) {
-      const tape = tapeObjects[j];
-      const v = tape.v;
+      for (let j = 0; j < tapeObjects.length; j++) {
+        const tape = tapeObjects[j];
+        const v = tape.v;
 
-      let r;
-      if (M < SHELF_POOL_SIZE) {
-        r = (v - s) % totalSmallTapes;
-        if (r > totalSmallTapes / 2) r -= totalSmallTapes;
-        if (r < -totalSmallTapes / 2) r += totalSmallTapes;
-      } else {
-        r = v - s;
+        let r;
+        if (M < SHELF_POOL_SIZE) {
+          r = (v - s) % totalSmallTapes;
+          if (r > totalSmallTapes / 2) r -= totalSmallTapes;
+          if (r < -totalSmallTapes / 2) r += totalSmallTapes;
+        } else {
+          r = v - s;
+        }
+        tape.r = r;
+
+        let Br;
+        if (Math.abs(r) < 1) {
+          Br = (r + Math.sin(Math.PI * r) / Math.PI) / 2;
+        } else {
+          Br = 0.5 * Math.sign(r);
+        }
+
+        const x = r * (ws + gap) + (d - ws + 1.6 * gap) * Br;
+
+        // Culling off-screen tapes
+        if (Math.abs(x) > W / 2 + 1.6 * d) {
+          if (tape.lastVis !== 'hidden') {
+            tape.lastVis = 'hidden';
+            tape.el.style.visibility = 'hidden';
+          }
+          continue;
+        }
+        if (tape.lastVis !== 'visible') {
+          tape.lastVis = 'visible';
+          tape.el.style.visibility = 'visible';
+        }
+
+        const rawO = Math.max(0, 1 - Math.abs(r));
+        const o = smoothstep(rawO);
+
+        if (Math.abs(tape.targetLift - tape.lift) > 0.002) {
+          tape.lift += (tape.targetLift - tape.lift) * liftFactor;
+          liftMoving = true;
+        } else {
+          tape.lift = tape.targetLift;
+        }
+
+        const rotY = -90 * o + tiltY * o;
+        const rotX = tiltX * o;
+        const rotZ = -4.5 * o;
+        const transZ = o * 0.2 * H;
+        const transY = -o * 0.025 * H - tape.lift * 0.045 * H;
+
+        const nextTf = `translate3d(${x.toFixed(1)}px, ${transY.toFixed(1)}px, ${transZ.toFixed(1)}px) rotateZ(${rotZ.toFixed(2)}deg) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
+        if (nextTf !== tape.lastTransform) {
+          tape.lastTransform = nextTf;
+          tape.el.style.transform = nextTf;
+        }
+        const nextZ = String(Math.round(100 - Math.abs(r) * 4));
+        if (nextZ !== tape.lastZ) {
+          tape.lastZ = nextZ;
+          tape.el.style.zIndex = nextZ;
+        }
+
+        const nextSpShade = (o * 0.55).toFixed(2);
+        if (nextSpShade !== tape.lastSpShade) {
+          tape.lastSpShade = nextSpShade;
+          if (tape.spShade) tape.spShade.style.opacity = nextSpShade;
+        }
+        const nextCvShade = ((1 - o) * 0.5).toFixed(2);
+        if (nextCvShade !== tape.lastCvShade) {
+          tape.lastCvShade = nextCvShade;
+          if (tape.cvShade) tape.cvShade.style.opacity = nextCvShade;
+        }
       }
-      tape.r = r;
-
-      // Continuous step B(r)
-      let Br;
-      if (Math.abs(r) < 1) {
-        Br = (r + Math.sin(Math.PI * r) / Math.PI) / 2;
-      } else {
-        Br = 0.5 * Math.sign(r);
-      }
-
-      const x = r * (ws + gap) + (d - ws + 1.6 * gap) * Br;
-
-      // Culling off-screen tapes
-      if (Math.abs(x) > W / 2 + 1.6 * d) {
-        tape.el.style.visibility = 'hidden';
-        continue;
-      }
-      tape.el.style.visibility = 'visible';
-
-      // Openness o
-      const rawO = Math.max(0, 1 - Math.abs(r));
-      const o = smoothstep(rawO);
-
-      // Hover lift
-      tape.lift += (tape.targetLift - tape.lift) * (1 - Math.exp(-12 * dt));
-
-      // 3D rotation & translation formulas from shelf-hero-spec.md
-      const rotY = -90 * o + tiltY * o;
-      const rotX = tiltX * o;
-      const rotZ = -4.5 * o;
-      const transZ = o * 0.2 * H;
-      const transY = -o * 0.025 * H - tape.lift * 0.045 * H;
-
-      tape.el.style.transform = `translate3d(${x.toFixed(2)}px, ${transY.toFixed(2)}px, ${transZ.toFixed(2)}px) rotateZ(${rotZ.toFixed(2)}deg) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
-      tape.el.style.zIndex = Math.round(100 - Math.abs(r) * 4);
-
-      // Shading opacity overlay on faces
-      tape.spFace.style.setProperty('--shade', (o * 0.55).toFixed(3));
-      tape.cvFace.style.setProperty('--shade', ((1 - o) * 0.5).toFixed(3));
     }
 
-    // Update Floating Play Ring on active cover
-    const playScale = isOpen ? 0 : smoothstep(Math.max(0, 1 - Math.abs(T - s) * 3));
-    playRing.style.transform = `translate(-50%, -50%) scale(${playScale.toFixed(3)})`;
-    playRing.style.pointerEvents = playScale > 0.5 ? 'auto' : 'none';
-
-    requestAnimationFrame(tick);
+    // Sleep cleanly once settled; wake on next interaction
+    if (scrollMoving || cursorMoving || tiltMoving || liftMoving) {
+      shelfRafId = requestAnimationFrame(tick);
+    }
   }
 
-  requestAnimationFrame(tick);
+  // Initial synchronous layout pass on startup so 3D tapes never stack at (0,0) before rAF
+  shelfLoopReady = true;
+  tick(performance.now());
+  wakeShelfLoop();
 
   // --- 11. PRICE PARSER & TOAST NOTIFICATION ---
   function parsePrice(str) {
@@ -4394,6 +4580,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  let switchScrollTimer1 = 0;
+  let switchScrollTimer2 = 0;
+  let switchScrollRaf = 0;
+
   function switchView(viewName, updateHistory = true, explicitGenre = null) {
     // Normalise legacy 'search' and 'explore' views into unified 'browse'
     if (viewName === 'search' || viewName === 'explore') viewName = 'browse';
@@ -4408,8 +4598,13 @@ document.addEventListener('DOMContentLoaded', () => {
     currentView = viewName;
     document.body.setAttribute('data-view', viewName);
     setNavActive(viewName);
+    stageRectDirty = true;
+    wakeShelfLoop();
 
-    // Immediate scroll reset
+    // Immediate scroll reset (cancelling any prior pending passes)
+    clearTimeout(switchScrollTimer1);
+    clearTimeout(switchScrollTimer2);
+    if (switchScrollRaf) cancelAnimationFrame(switchScrollRaf);
     scrollToPageTop();
 
     if (updateHistory) {
@@ -4426,10 +4621,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    // Secondary and tertiary scroll-to-top passes to defeat asynchronous layout reflows
-    requestAnimationFrame(scrollToPageTop);
-    setTimeout(scrollToPageTop, 30);
-    setTimeout(scrollToPageTop, 100);
+    // Secondary scroll-to-top passes to defeat asynchronous layout reflows
+    switchScrollRaf = requestAnimationFrame(scrollToPageTop);
+    switchScrollTimer1 = setTimeout(scrollToPageTop, 30);
+    switchScrollTimer2 = setTimeout(scrollToPageTop, 100);
   }
 
   function navigateToBrowse({ genre = 'all', query = undefined, updateHistory = true } = {}) {
@@ -4477,18 +4672,66 @@ document.addEventListener('DOMContentLoaded', () => {
     return GENRE_DISPLAY_LABELS[slug] || slug.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
 
+  // Setup ONE delegated click handler on #browse-books-grid instead of attaching 800+ per-card listeners every render
+  let browseGridDelegatedEl = null;
+  function ensureBrowseGridDelegation(grid) {
+    if (!grid || browseGridDelegatedEl === grid) return;
+    browseGridDelegatedEl = grid;
+    grid.addEventListener('click', (e) => {
+      const wishBtn = e.target.closest('.card-wishlist-btn');
+      if (wishBtn) {
+        e.stopPropagation();
+        const card = wishBtn.closest('.book-card');
+        const id = card?.getAttribute('data-book-id');
+        if (id) {
+          toggleWishlist(id);
+          const nowSaved = getWishlist().includes(id);
+          wishBtn.classList.toggle('active', nowSaved);
+          const svg = wishBtn.querySelector('svg');
+          if (svg) svg.setAttribute('fill', nowSaved ? 'currentColor' : 'none');
+        }
+        return;
+      }
+
+      const buyBtn = e.target.closest('.btn-card-buy');
+      if (buyBtn) {
+        e.stopPropagation();
+        addToCart(buyBtn.getAttribute('data-id'), 'buy');
+        return;
+      }
+
+      const rentBtn = e.target.closest('.btn-card-rent');
+      if (rentBtn) {
+        e.stopPropagation();
+        addToCart(rentBtn.getAttribute('data-id'), 'rent', 1);
+        return;
+      }
+
+      const card = e.target.closest('.book-card');
+      if (card && !e.target.closest('button')) {
+        const bookId = card.getAttribute('data-book-id');
+        const targetBook = books.find(b => b.id === bookId);
+        if (targetBook) {
+          openDetail(false, targetBook);
+        }
+      }
+    });
+  }
+
   function renderBrowseBooks() {
     const grid = document.getElementById('browse-books-grid') || document.getElementById('search-results-grid') || document.getElementById('featured-books-grid');
     const emptyState = document.getElementById('browse-empty-state') || document.getElementById('search-empty-state');
     const countText = document.getElementById('browse-count-text') || document.getElementById('search-count-text');
     if (!grid) return;
 
+    ensureBrowseGridDelegation(grid);
+
     const wishlist = getWishlist();
     const q = activeBrowseQuery.toLowerCase().trim();
     const genre = normalizeGenreSlug(activeBrowseGenre || 'all');
     syncBrowseChips(genre);
 
-    // DriftWall Toggle: When no search & genre='all', display DriftWall; otherwise stacked grid
+    // DriftWall Toggle: When no search & genre='all', display DriftWall and skip hidden 211-card DOM work
     const isDefaultBrowse = (!q && (genre === 'all' || !genre));
     const driftContainer = document.getElementById('drift-wall-container');
     if (driftContainer) {
@@ -4498,9 +4741,11 @@ document.addEventListener('DOMContentLoaded', () => {
           window.driftWallController.resume();
         }
         grid.style.display = 'none';
+        if (emptyState) emptyState.style.display = 'none';
         if (countText && countText.parentElement) {
           countText.parentElement.style.display = 'none';
         }
+        return;
       } else {
         driftContainer.style.display = 'none';
         if (window.driftWallController) {
@@ -4613,47 +4858,6 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
       `;
     }).join('');
-
-    // Reattach listeners to card elements
-    grid.querySelectorAll('.card-wishlist-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const card = btn.closest('.book-card');
-        const id = card?.getAttribute('data-book-id');
-        if (id) {
-          toggleWishlist(id);
-          const nowSaved = getWishlist().includes(id);
-          btn.classList.toggle('active', nowSaved);
-          const svg = btn.querySelector('svg');
-          if (svg) svg.setAttribute('fill', nowSaved ? 'currentColor' : 'none');
-        }
-      });
-    });
-
-    grid.querySelectorAll('.btn-card-buy').forEach(button => {
-      button.addEventListener('click', (e) => {
-        e.stopPropagation();
-        addToCart(button.getAttribute('data-id'), 'buy');
-      });
-    });
-
-    grid.querySelectorAll('.btn-card-rent').forEach(button => {
-      button.addEventListener('click', (e) => {
-        e.stopPropagation();
-        addToCart(button.getAttribute('data-id'), 'rent', 1);
-      });
-    });
-
-    grid.querySelectorAll('.book-card').forEach(card => {
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('button')) return;
-        const bookId = card.getAttribute('data-book-id');
-        const targetBook = books.find(b => b.id === bookId);
-        if (targetBook) {
-          openDetail(false, targetBook);
-        }
-      });
-    });
   }
 
   // Backward-compatibility aliases for existing calls throughout script
@@ -4670,19 +4874,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const browseSearchSubmit = document.getElementById('browse-search-submit-btn') || document.getElementById('dedicated-search-submit-btn');
   const browseResetBtn    = document.getElementById('browse-reset-btn') || document.getElementById('search-reset-btn');
 
+  let browseSearchDebounce = 0;
   if (browseSearchInput) {
     browseSearchInput.addEventListener('input', () => {
       activeBrowseQuery = browseSearchInput.value.trim();
       if (browseSearchClear) browseSearchClear.style.display = activeBrowseQuery ? 'inline-flex' : 'none';
-      renderBrowseBooks();
+      clearTimeout(browseSearchDebounce);
+      browseSearchDebounce = setTimeout(renderBrowseBooks, 140);
     });
     browseSearchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') renderBrowseBooks();
+      if (e.key === 'Enter') {
+        clearTimeout(browseSearchDebounce);
+        renderBrowseBooks();
+      }
     });
   }
 
   if (browseSearchClear) {
     browseSearchClear.addEventListener('click', () => {
+      clearTimeout(browseSearchDebounce);
       activeBrowseQuery = '';
       if (browseSearchInput) browseSearchInput.value = '';
       browseSearchClear.style.display = 'none';
@@ -4692,6 +4902,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (browseSearchSubmit) {
     browseSearchSubmit.addEventListener('click', () => {
+      clearTimeout(browseSearchDebounce);
       if (browseSearchInput) activeBrowseQuery = browseSearchInput.value.trim();
       renderBrowseBooks();
     });
@@ -4945,11 +5156,30 @@ document.addEventListener('DOMContentLoaded', () => {
     revealTargets.forEach(el => el.classList.add('revealed'));
   }
 
+  // Observe off-screen hero & marquee so idle CSS animations + shelf ticks pause automatically
+  if ('IntersectionObserver' in window) {
+    const heroSecEl = document.querySelector('.hero-section');
+    const marqueeEl = document.querySelector('.genre-marquee-ribbon');
+    const visObserver = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        entry.target.classList.toggle('is-offscreen', !entry.isIntersecting);
+        if (entry.target === heroSecEl) {
+          isHeroVisible = entry.isIntersecting;
+          if (entry.isIntersecting) wakeShelfLoop();
+        }
+      });
+    }, { threshold: 0, rootMargin: '120px 0px' });
+    if (heroSecEl) visObserver.observe(heroSecEl);
+    if (marqueeEl) visObserver.observe(marqueeEl);
+  }
+
   // --- 27. INITIALIZATION & TEST HOOKS ---
   updateAuthUI();
   updateWishlistUI();
   updateCartUI();
-  renderFeaturedGrid();
+  if (document.body.getAttribute('data-view') === 'browse') {
+    renderBrowseBooks();
+  }
 
   // URL Hash testing hooks
   if (window.location.hash === '#open-detail') {

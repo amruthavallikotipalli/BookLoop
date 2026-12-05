@@ -143,7 +143,7 @@ void main() {
       amplitude: 0.08,            // Gentle subtle drift
       mouseReact: true,           // Interactive mouse sheen & stir
       scale: 1.25,                // Sweeping broad liquid folds
-      detail: isMobile ? 5 : 7,   // Optimized layer count
+      detail: isMobile ? 4 : 5,   // Optimized layer count without losing fold richness
       rotation: 0,
       warp: 1.15,
       hueShift: 0,
@@ -156,7 +156,7 @@ void main() {
       grain: 0.0,
       fade: 0,
       opacity: 1,
-      resolution: isMobile ? 0.85 : 1.0,
+      resolution: isMobile ? 0.6 : 0.72,
       paused: false
     }, window.IRIDESCENCE_CONFIG || {});
 
@@ -245,8 +245,9 @@ void main() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.uniform1i(uniforms.uField, 0);
 
-    // Accessibility check
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    // Accessibility check (live-updated on preference change)
+    const motionMql = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    let reduceMotion = motionMql ? motionMql.matches : false;
 
     const pointer = { x: 0.5, y: 0.5, px: 0, py: 0, inside: true, tracked: false };
     const state = {
@@ -261,6 +262,7 @@ void main() {
       field: new Float32Array(0),
       scratch: new Float32Array(0),
       fieldActive: false,
+      fieldDirty: true,
       swirls: [],
       seed: 0
     };
@@ -314,6 +316,7 @@ void main() {
         }
       }
       state.fieldActive = true;
+      state.fieldDirty = true;
     };
 
     const relaxField = dt => {
@@ -336,6 +339,7 @@ void main() {
         }
       }
       field.set(scratch);
+      state.fieldDirty = true;
       if (peak < 0.0004) {
         field.fill(0);
         state.fieldActive = false;
@@ -343,21 +347,24 @@ void main() {
     };
 
     const render = () => {
-      layoutField();
       gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, fieldTexture);
-      try {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, state.cols, state.rows, gl.RG, gl.FLOAT, state.field);
-      } catch (e) {}
+      if (state.fieldDirty && state.cols > 0) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, fieldTexture);
+        try {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, state.cols, state.rows, gl.RG, gl.FLOAT, state.field);
+        } catch (e) {}
+        state.fieldDirty = false;
+      }
 
       swirlData.fill(0);
-      state.swirls.forEach((swirl, k) => {
+      for (let k = 0; k < state.swirls.length; k++) {
+        const swirl = state.swirls[k];
         const radius = 0.21 * (1 + 0.4 * swirl.age);
         const ease = Math.exp(-swirl.age * 1.35) - Math.exp(-swirl.age * 10);
         const fade = Math.min(1, (SWIRL_LIFE - swirl.age) / 0.8);
         swirlData.set([swirl.x, swirl.y, radius, 3 * ease * fade * (0.21 / radius) ** 2], k * 4);
-      });
+      }
 
       gl.uniform2f(uniforms.uResolution, state.width, state.height);
       gl.uniform1f(uniforms.uTime, state.phase);
@@ -388,28 +395,37 @@ void main() {
 
     const frame = now => {
       raf = 0;
-      if (!alive || !visible) return;
+      if (!alive || !visible || document.body.classList.contains('sheet-open')) return;
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
       last = now;
 
       const moving = !config.paused && !reduceMotion;
       if (moving) state.phase += dt * config.speed;
 
-      const target = config.mouseReact && pointer.tracked ? [pointer.x, pointer.y] : [0.5, 0.5];
+      const tx = config.mouseReact && pointer.tracked ? pointer.x : 0.5;
+      const ty = config.mouseReact && pointer.tracked ? pointer.y : 0.5;
       const follow = 1 - Math.exp(-dt * 5);
-      state.mouse[0] += (target[0] - state.mouse[0]) * follow;
-      state.mouse[1] += (target[1] - state.mouse[1]) * follow;
+      state.mouse[0] += (tx - state.mouse[0]) * follow;
+      state.mouse[1] += (ty - state.mouse[1]) * follow;
       state.presence += ((pointer.inside ? 1 : 0) - state.presence) * (1 - Math.exp(-dt * 4));
 
       if (state.fieldActive) relaxField(dt);
-      state.swirls = state.swirls.filter(swirl => (swirl.age += dt) < SWIRL_LIFE);
+      // In-place swirl expiration (zero per-frame array allocation)
+      let writeIdx = 0;
+      for (let k = 0; k < state.swirls.length; k++) {
+        const sw = state.swirls[k];
+        sw.age += dt;
+        if (sw.age < SWIRL_LIFE) state.swirls[writeIdx++] = sw;
+      }
+      state.swirls.length = writeIdx;
+
       if (config.grain > 0 && moving) state.seed = Math.floor(now / 42) % 997;
 
       render();
 
       const settling =
-        Math.abs(target[0] - state.mouse[0]) > 0.0005 ||
-        Math.abs(target[1] - state.mouse[1]) > 0.0005 ||
+        Math.abs(tx - state.mouse[0]) > 0.0005 ||
+        Math.abs(ty - state.mouse[1]) > 0.0005 ||
         Math.abs((pointer.inside ? 1 : 0) - state.presence) > 0.002;
 
       if (moving || settling || state.fieldActive || state.swirls.length) {
@@ -420,19 +436,21 @@ void main() {
     };
 
     const wake = () => {
-      if (raf || !alive || !visible) return;
+      if (raf || !alive || !visible || document.body.classList.contains('sheet-open')) return;
       raf = requestAnimationFrame(frame);
     };
 
     const locate = event => {
       return {
-        x: event.clientX / Math.max(1, window.innerWidth),
-        y: 1 - event.clientY / Math.max(1, window.innerHeight)
+        x: event.clientX / Math.max(1, state.width),
+        y: 1 - event.clientY / Math.max(1, state.height)
       };
     };
 
     const onPointerMove = event => {
+      if (document.body.classList.contains('sheet-open')) return;
       const { x, y } = locate(event);
+      if (Math.abs(x - pointer.x) < 0.0015 && Math.abs(y - pointer.y) < 0.0015 && pointer.tracked) return;
       const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
       if (inside && config.mouseReact && !reduceMotion && pointer.inside && config.stir > 0) {
         brush(x, y, x - pointer.x, y - pointer.y);
@@ -461,22 +479,30 @@ void main() {
       wake();
     };
 
+    let resizeTimer = 0;
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.0 : 1.25) * config.resolution;
+      const mobileNow = window.innerWidth < 768;
       state.width = Math.max(1, window.innerWidth);
       state.height = Math.max(1, window.innerHeight);
+      // Cap internal fluid shader framebuffer to keep GPU fill-rate fast at 60fps
+      // while CSS hardware bilinear upscaling keeps liquid-chrome waves silky smooth.
+      const maxDim = Math.max(state.width, state.height);
+      const scaleCap = maxDim > 820 ? (820 / maxDim) : 1.0;
+      const dpr = Math.min(window.devicePixelRatio || 1, mobileNow ? 1.0 : 1.1) * Math.min(config.resolution, scaleCap);
       canvas.width = Math.max(1, Math.round(state.width * dpr));
       canvas.height = Math.max(1, Math.round(state.height * dpr));
+      layoutField();
+      state.fieldDirty = true;
       render();
       wake();
     };
 
-    window.addEventListener('resize', resize, { passive: true });
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerdown', onPointerDown, { passive: true });
-    document.documentElement.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    const onResize = () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(resize, 120);
+    };
 
-    document.addEventListener('visibilitychange', () => {
+    const onVisibilityChange = () => {
       if (document.hidden) {
         visible = false;
         if (raf) cancelAnimationFrame(raf);
@@ -486,19 +512,52 @@ void main() {
         last = 0;
         wake();
       }
-    });
+    };
+
+    const onMotionPrefChange = (e) => {
+      reduceMotion = !!e.matches;
+      render();
+      wake();
+    };
+    if (motionMql && motionMql.addEventListener) {
+      motionMql.addEventListener('change', onMotionPrefChange);
+    }
+
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    document.documentElement.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     resize();
     wake();
 
-    // Expose controller for runtime tweaks / testing
+    // Expose controller for runtime tweaks / testing / lifecycle control
     window.iridescenceController = {
       config,
       wake,
+      pause: () => {
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+      },
       render,
       setParam: (key, val) => {
         config[key] = val;
         wake();
+      },
+      destroy: () => {
+        alive = false;
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+        clearTimeout(resizeTimer);
+        window.removeEventListener('resize', onResize);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerdown', onPointerDown);
+        document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        if (motionMql && motionMql.removeEventListener) {
+          motionMql.removeEventListener('change', onMotionPrefChange);
+        }
       }
     };
   }

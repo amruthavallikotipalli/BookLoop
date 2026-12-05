@@ -1104,6 +1104,7 @@ select {
   right: 18px;
   z-index: 12;
   animation: spinStar 12s linear infinite;
+  will-change: transform;
 }
 
 @keyframes spinStar {
@@ -1175,12 +1176,10 @@ select {
 
 @keyframes smileyGlow {
   0% {
-    filter: drop-shadow(0 0 6px #ccff00);
-    opacity: 0.9;
+    opacity: 0.84;
   }
 
   100% {
-    filter: drop-shadow(0 0 14px #ccff00);
     opacity: 1;
   }
 }
@@ -1272,6 +1271,7 @@ select {
   justify-content: center;
   transform: rotate(-12deg);
   animation: cdFloat 5s ease-in-out infinite;
+  will-change: transform;
 }
 
 @keyframes cdFloat {
@@ -1603,16 +1603,13 @@ select {
   box-sizing: border-box;
 }
 
-/* Shading overlay on cuboid faces */
-.face::after {
-  content: '';
+.face-shade {
   position: absolute;
   inset: 0;
   background: #000000;
-  opacity: var(--shade, 0);
+  opacity: 0;
   pointer-events: none;
   z-index: 50;
-  transition: opacity 0.04s linear;
 }
 
 /* Spine Face (Front of cuboid) */
@@ -3579,13 +3576,12 @@ select {
   max-width: 100%;
   width: 100%;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 2px solid rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.94);
+  border: 2px solid rgba(255, 255, 255, 0.98);
   border-radius: 18px;
   padding: 10px 8px;
   box-sizing: border-box;
+  contain: layout style paint;
   box-shadow:
     0 16px 36px -8px rgba(15, 23, 42, 0.08),
     0 4px 12px rgba(0, 0, 0, 0.02),
@@ -3593,7 +3589,7 @@ select {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, background-color 0.25s ease;
 }
 
 .book-card:hover {
@@ -8134,14 +8130,12 @@ body[data-view="explore"] .section-testimonials {
   width: 100%;
   max-width: none;
   padding: 0;
-  transform-style: preserve-3d;
 }
 
 .drift-column {
   position: relative;
   width: 100%;
   overflow: visible;
-  transform-style: preserve-3d;
 }
 
 .drift-track {
@@ -8149,14 +8143,12 @@ body[data-view="explore"] .section-testimonials {
   flex-direction: column;
   gap: 18px;
   will-change: transform;
-  transform-style: preserve-3d;
 }
 
 .drift-half {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  transform-style: preserve-3d;
 }
 
 /* Book Tile — Borderless artwork-first presentation */
@@ -8167,15 +8159,12 @@ body[data-view="explore"] .section-testimonials {
   cursor: pointer;
   outline: none;
   contain: layout style;
-  transform-style: preserve-3d;
-  transition: transform 0.34s cubic-bezier(0.16, 1, 0.3, 1), filter 0.3s ease;
-  filter: brightness(0.95) saturate(0.94);
-  z-index: 1;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .drift-tile:hover,
 .drift-tile:focus-visible {
-  transform: translate3d(0, -6px, 46px) scale(1.07);
+  transform: translate3d(0, -6px, 0) scale(1.07);
   filter: brightness(1.08) contrast(1.04) saturate(1.06);
   z-index: 50;
 }
@@ -8195,8 +8184,7 @@ body[data-view="explore"] .section-testimonials {
   object-fit: contain;
   display: block;
   border-radius: 5px;
-  filter: drop-shadow(-4px 10px 16px rgba(15, 23, 42, 0.24));
-  transition: filter 0.32s ease, opacity 0.25s ease;
+  filter: drop-shadow(-4px 10px 14px rgba(15, 23, 42, 0.22));
 }
 
 .drift-tile:hover .drift-cover-img,
@@ -8245,29 +8233,25 @@ body[data-view="explore"] .section-testimonials {
   position: absolute;
   left: 50%;
   bottom: 8px;
-  transform: translateX(-50%) translateY(8px);
+  transform: translateX(-50%);
   width: calc(100% - 8px);
   max-width: 185px;
   padding: 7px 10px;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.88);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(15, 23, 42, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.28);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.35);
   display: flex;
   flex-direction: column;
   gap: 2px;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  visibility: hidden;
   z-index: 60;
 }
 
 .drift-tile:hover .drift-tile-meta,
 .drift-tile:focus-visible .drift-tile-meta {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  visibility: visible;
 }
 
 .drift-meta-title {
@@ -8349,4 +8333,21 @@ body[data-view="explore"] .section-testimonials {
   .drift-half {
     gap: 10px;
   }
+}
+
+/* Pause idle ambient CSS animations when scrolled off-screen or outside Home */
+.hero-section.is-offscreen .hero-objects-col,
+.hero-section.is-offscreen .slime-backdrop-blob,
+.hero-section.is-offscreen .pc-heart-3d,
+.hero-section.is-offscreen .pc-chrome-star-icon,
+.hero-section.is-offscreen .pixel-smiley-face,
+.hero-section.is-offscreen .badge-light,
+.hero-section.is-offscreen .pc-hand-cursor,
+.hero-section.is-offscreen .holographic-cd,
+.hero-section.is-offscreen .big-3d-cursor,
+.hero-section.is-offscreen .sparkle-star-float,
+.genre-marquee-ribbon.is-offscreen .genre-marquee-track,
+body[data-view="browse"] .hero-section *,
+body[data-view="browse"] .genre-marquee-track {
+  animation-play-state: paused !important;
 }

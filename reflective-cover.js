@@ -35,11 +35,18 @@
       this.isHovered = false;
       this.rafId = null;
       this.isRunning = false;
+      this.wrapperRect = null;
+      this.motionMql = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      this.prefersReducedMotion = this.motionMql ? this.motionMql.matches : false;
 
       this.onMouseMove = this.onMouseMove.bind(this);
       this.onMouseLeave = this.onMouseLeave.bind(this);
       this.onTouchMove = this.onTouchMove.bind(this);
+      this.onMotionChange = this.onMotionChange.bind(this);
       this.render = this.render.bind(this);
+      if (this.motionMql && this.motionMql.addEventListener) {
+        this.motionMql.addEventListener('change', this.onMotionChange);
+      }
     }
 
     /**
@@ -76,13 +83,14 @@
       if (!this.cardEl) return;
       const stage = this.cardEl.closest('.sheet-cover-stage') || this.cardEl.parentElement;
 
-      // Remove existing listeners if any
-      if (this.boundStage && this.boundStage !== stage) {
+      if (this.boundStage) {
         this.boundStage.removeEventListener('pointermove', this.onMouseMove);
         this.boundStage.removeEventListener('pointerleave', this.onMouseLeave);
+        this.boundStage.removeEventListener('touchmove', this.onTouchMove);
       }
 
       this.boundStage = stage || this.cardEl;
+      this.wrapperRect = null;
       this.boundStage.addEventListener('pointermove', this.onMouseMove, { passive: true });
       this.boundStage.addEventListener('pointerleave', this.onMouseLeave, { passive: true });
       this.boundStage.addEventListener('touchmove', this.onTouchMove, { passive: true });
@@ -96,10 +104,20 @@
       this.wrapperEl.classList.add('intro-sweep');
     }
 
+    onMotionChange(e) {
+      this.prefersReducedMotion = !!(e && e.matches);
+      if (this.prefersReducedMotion && this.wrapperEl) {
+        this.wrapperEl.style.transform = 'none';
+      }
+    }
+
     onMouseMove(e) {
       if (!this.wrapperEl) return;
-      const rect = this.wrapperEl.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      if (!this.wrapperRect) {
+        this.wrapperRect = this.wrapperEl.getBoundingClientRect();
+      }
+      const rect = this.wrapperRect;
+      if (!rect || !rect.width || !rect.height) return;
 
       this.isHovered = true;
 
@@ -123,6 +141,7 @@
       // Light sweep shift
       this.targetSweepPos = px * 28;
       this.sweepAngle = 125 + px * 15;
+      this.startLoop();
     }
 
     onTouchMove(e) {
@@ -133,12 +152,14 @@
 
     onMouseLeave() {
       this.isHovered = false;
+      this.wrapperRect = null;
       this.targetRotX = this.restingRotX;
       this.targetRotY = this.restingRotY;
       this.targetGlareX = 50;
       this.targetGlareY = 50;
       this.targetSweepPos = 0;
       this.sweepAngle = 125;
+      this.startLoop();
     }
 
     startLoop() {
@@ -155,21 +176,38 @@
       }
     }
 
+    destroy() {
+      this.stopLoop();
+      if (this.boundStage) {
+        this.boundStage.removeEventListener('pointermove', this.onMouseMove);
+        this.boundStage.removeEventListener('pointerleave', this.onMouseLeave);
+        this.boundStage.removeEventListener('touchmove', this.onTouchMove);
+        this.boundStage = null;
+      }
+      if (this.motionMql && this.motionMql.removeEventListener) {
+        this.motionMql.removeEventListener('change', this.onMotionChange);
+      }
+    }
+
     render() {
       if (!this.isRunning) return;
 
-      const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
       // Smooth interpolation (lerp)
       const lerpFactor = this.isHovered ? 0.12 : 0.06;
-      this.rotX += (this.targetRotX - this.rotX) * lerpFactor;
-      this.rotY += (this.targetRotY - this.rotY) * lerpFactor;
-      this.glareX += (this.targetGlareX - this.glareX) * lerpFactor;
-      this.glareY += (this.targetGlareY - this.glareY) * lerpFactor;
-      this.sweepPos += (this.targetSweepPos - this.sweepPos) * lerpFactor;
+      const dRx = this.targetRotX - this.rotX;
+      const dRy = this.targetRotY - this.rotY;
+      const dGx = this.targetGlareX - this.glareX;
+      const dGy = this.targetGlareY - this.glareY;
+      const dSp = this.targetSweepPos - this.sweepPos;
+
+      this.rotX += dRx * lerpFactor;
+      this.rotY += dRy * lerpFactor;
+      this.glareX += dGx * lerpFactor;
+      this.glareY += dGy * lerpFactor;
+      this.sweepPos += dSp * lerpFactor;
 
       if (this.wrapperEl) {
-        if (!prefersReducedMotion) {
+        if (!this.prefersReducedMotion) {
           this.wrapperEl.style.transform = `perspective(1000px) rotateX(${this.rotX.toFixed(2)}deg) rotateY(${this.rotY.toFixed(2)}deg)`;
         } else {
           this.wrapperEl.style.transform = 'none';
@@ -181,6 +219,18 @@
         this.wrapperEl.style.setProperty('--glare-opacity', this.isHovered ? '0.82' : '0.45');
         this.wrapperEl.style.setProperty('--sweep-pos', `${this.sweepPos.toFixed(1)}%`);
         this.wrapperEl.style.setProperty('--sweep-angle', `${this.sweepAngle.toFixed(1)}deg`);
+      }
+
+      const settled =
+        Math.abs(dRx) < 0.01 &&
+        Math.abs(dRy) < 0.01 &&
+        Math.abs(dGx) < 0.05 &&
+        Math.abs(dGy) < 0.05 &&
+        Math.abs(dSp) < 0.05;
+
+      if (settled && !this.isHovered) {
+        this.stopLoop();
+        return;
       }
 
       this.rafId = requestAnimationFrame(this.render);

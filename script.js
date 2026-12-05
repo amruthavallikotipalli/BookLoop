@@ -253,133 +253,232 @@ document.addEventListener('DOMContentLoaded', () => {
     return x * x * (3 - 2 * x);
   }
 
-  // --- 5. SPAWN CUBOID TAPES FOR COMPLETE CATALOGUE (3 COPIES) ---
+  // --- 5. NATURAL SHELF DISTRIBUTION + VIRTUALIZED 3D CUBOID POOL (ALL CATALOGUE BOOKS) ---
+  const SHELF_POOL_SIZE = 37;
+  const SHELF_HALF_WIN = 18;
   const tapeObjects = [];
+  let shelfBooks = [];
+
+  function buildNaturalShelfOrder(allBooks) {
+    if (!Array.isArray(allBooks) || allBooks.length === 0) return [];
+    const midnight = allBooks.find(b => b.id === 'midnight-library');
+    const rest = allBooks.filter(b => b !== midnight);
+
+    // Group remaining books by series/primary genre, then round-robin interleave for eclectic neighbor diversity
+    const getBucketKey = (b) => {
+      const id = String(b.id || '');
+      if (id.startsWith('marvel-')) return 'comics-marvel';
+      if (id.startsWith('bridgerton-')) return 'romance-bridgerton';
+      return (Array.isArray(b.genres) && b.genres[0]) ? b.genres[0].toLowerCase() : String(b.genre || 'other').toLowerCase();
+    };
+
+    const bucketsMap = new Map();
+    rest.forEach(b => {
+      const k = getBucketKey(b);
+      if (!bucketsMap.has(k)) bucketsMap.set(k, []);
+      bucketsMap.get(k).push(b);
+    });
+
+    // Deterministic seeded shuffle within each bucket so series volumes spread smoothly
+    let seed = 20261206;
+    bucketsMap.forEach((arr) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const j = seed % (i + 1);
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+    });
+
+    const bucketArrays = Array.from(bucketsMap.values());
+    const mixed = [];
+    let added = true;
+    let cursor = 0;
+    while (added) {
+      added = false;
+      for (let b = 0; b < bucketArrays.length; b++) {
+        if (cursor < bucketArrays[b].length) {
+          mixed.push(bucketArrays[b][cursor]);
+          added = true;
+        }
+      }
+      cursor++;
+    }
+
+    // Keep Midnight Library at index 0 as the balanced starting centerpiece
+    return midnight ? [midnight, ...mixed] : mixed;
+  }
+
+  function bindTapeToBook(slot, book, shelfIdx, v) {
+    slot.v = v;
+    slot.currentV = v;
+    slot.i = shelfIdx;
+
+    if (slot.book === book) {
+      slot.el.setAttribute('data-v', v);
+      return;
+    }
+
+    slot.book = book;
+    const bookIdx = books.indexOf(book);
+    slot.el.setAttribute('data-v', v);
+    slot.el.setAttribute('data-index', bookIdx !== -1 ? bookIdx : shelfIdx);
+    slot.el.setAttribute('data-id', book.id);
+
+    const spFace = slot.spFace;
+    spFace.className = `face sp ${book.spineTheme || ''}`;
+    spFace.style.backgroundColor = book.spineColor || '';
+    spFace.style.color = book.spineTextColor || '';
+    spFace.style.borderTopColor = book.spineBorderColor || '';
+    spFace.innerHTML = `
+      <div class="spine-header">${book.number || ('§ ' + String(shelfIdx + 1).padStart(2, '0'))}</div>
+      <div class="spine-title-wrap">
+        <span class="spine-title-vertical">${escapeHtml(book.title)}</span>
+      </div>
+      <div class="spine-footer">
+        <div style="margin-bottom: 2px;">${escapeHtml(book.authorShort || book.author)}</div>
+        <span class="spine-badge">BOOKLOOP</span>
+      </div>
+    `;
+
+    const cvFace = slot.cvFace;
+    cvFace.className = `face cv ${book.coverClass || ''}`;
+    const hasRealCover = !!(book.cover && book.cover.trim() !== '');
+    const safeCover = hasRealCover ? encodeURI(book.cover) : '';
+    const accent = book.accentColor || '#deb05c';
+
+    cvFace.innerHTML = `
+      ${hasRealCover ? `
+        <img src="${safeCover}" alt="${escapeHtml(book.title)} cover" class="book-real-cover" loading="eager" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+        <div class="book-cover-content" style="display: none;">
+      ` : `
+        <div class="book-cover-content" style="display: flex;">
+      `}
+        <div class="cover-header-meta">
+          <span class="cover-header-tag">BookLoop</span>
+          <span style="color: ${accent}">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+          </span>
+        </div>
+        <div class="cover-center-motif">
+          <div class="cover-icon-emblem" style="color: ${accent}; border-color: ${accent}66;">
+            ${getBookSvg(book.motif || 'moon-stars', 20)}
+          </div>
+          <h2 class="cover-title">${escapeHtml(book.title)}</h2>
+          <p class="cover-author">${escapeHtml(book.author)}</p>
+        </div>
+        <div class="cover-footer-meta">
+          <span class="cover-edition-tag">${escapeHtml(book.edition || 'Paperback Edition')}</span>
+          <span class="cover-price-badge">${escapeHtml(book.buyPrice || '₹250')}</span>
+        </div>
+      </div>
+      <div class="cover-paper-stack"></div>
+    `;
+  }
+
+  function createTapeSlot() {
+    const tapeEl = document.createElement('div');
+    tapeEl.className = 'tape';
+
+    const spFace = document.createElement('div');
+    spFace.className = 'face sp';
+    const cvFace = document.createElement('div');
+    cvFace.className = 'face cv';
+
+    tapeEl.appendChild(spFace);
+    tapeEl.appendChild(cvFace);
+    stage3d.appendChild(tapeEl);
+
+    const tapeObj = {
+      el: tapeEl,
+      v: 0,
+      currentV: null,
+      i: 0,
+      book: null,
+      spFace,
+      cvFace,
+      lift: 0,
+      targetLift: 0,
+      r: 0
+    };
+
+    tapeEl.addEventListener('pointerenter', () => {
+      hoveredTapeObj = tapeObj;
+      if (Math.abs(tapeObj.r) > 0.5) {
+        tapeObj.targetLift = 1;
+      }
+    });
+    tapeEl.addEventListener('pointerleave', () => {
+      if (hoveredTapeObj === tapeObj) hoveredTapeObj = null;
+      tapeObj.targetLift = 0;
+    });
+
+    tapeEl.addEventListener('click', () => {
+      if (dragJustEnded) return;
+      const r = tapeObj.r;
+      if (Math.abs(r) < 0.5) {
+        openDetail();
+      } else {
+        T = Math.round(T + r);
+      }
+    });
+
+    return tapeObj;
+  }
+
+  function syncShelfWindow(centerV) {
+    const M = shelfBooks.length;
+    if (!M || !tapeObjects.length) return;
+    const poolLen = tapeObjects.length;
+
+    if (M < SHELF_POOL_SIZE) {
+      for (let j = 0; j < poolLen; j++) {
+        const slot = tapeObjects[j];
+        const shelfIdx = ((j % M) + M) % M;
+        bindTapeToBook(slot, shelfBooks[shelfIdx], shelfIdx, j);
+      }
+      return;
+    }
+
+    for (let k = 0; k < poolLen; k++) {
+      const v = centerV - SHELF_HALF_WIN + k;
+      const slotIdx = ((v % poolLen) + poolLen) % poolLen;
+      const slot = tapeObjects[slotIdx];
+      const shelfIdx = ((v % M) + M) % M;
+      const book = shelfBooks[shelfIdx];
+      if (slot.currentV !== v || slot.book !== book) {
+        bindTapeToBook(slot, book, shelfIdx, v);
+      }
+    }
+  }
 
   function buildShelf() {
     stage3d.innerHTML = '';
     tapeObjects.length = 0;
 
-    const N = books.length;
-    if (N === 0) return;
+    shelfBooks = buildNaturalShelfOrder(books);
+    const M = shelfBooks.length;
+    if (M === 0) return;
 
-    for (let copy = 0; copy < 3; copy++) {
-      for (let i = 0; i < N; i++) {
-        const v = copy * N + i;
-        const book = books[i];
-        if (!book) continue;
-
-        const tapeEl = document.createElement('div');
-        tapeEl.className = 'tape';
-        tapeEl.setAttribute('data-v', v);
-        tapeEl.setAttribute('data-index', i);
-        tapeEl.setAttribute('data-id', book.id);
-
-        // Spine face (.face.sp) - Colored from spineColor with vertical title
-        const spFace = document.createElement('div');
-        spFace.className = `face sp ${book.spineTheme || ''}`;
-        if (book.spineColor) spFace.style.backgroundColor = book.spineColor;
-        if (book.spineTextColor) spFace.style.color = book.spineTextColor;
-        if (book.spineBorderColor) spFace.style.borderTopColor = book.spineBorderColor;
-        spFace.innerHTML = `
-          <div class="spine-header">${book.number || ('§ ' + String(i + 1).padStart(2, '0'))}</div>
-          <div class="spine-title-wrap">
-            <span class="spine-title-vertical">${escapeHtml(book.title)}</span>
-          </div>
-          <div class="spine-footer">
-            <div style="margin-bottom: 2px;">${escapeHtml(book.authorShort || book.author)}</div>
-            <span class="spine-badge">BOOKLOOP</span>
-          </div>
-        `;
-
-        // Cover face (.face.cv) - Real Cover Image with CSS Artwork Fallback
-        const cvFace = document.createElement('div');
-        cvFace.className = `face cv ${book.coverClass || ''}`;
-        const hasRealCover = !!(book.cover && book.cover.trim() !== '');
-        const safeCover = hasRealCover ? encodeURI(book.cover) : '';
-        const accent = book.accentColor || '#deb05c';
-
-        cvFace.innerHTML = `
-          ${hasRealCover ? `
-            <img src="${safeCover}" alt="${escapeHtml(book.title)} cover" class="book-real-cover" loading="eager" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-            <div class="book-cover-content" style="display: none;">
-          ` : `
-            <div class="book-cover-content" style="display: flex;">
-          `}
-            <div class="cover-header-meta">
-              <span class="cover-header-tag">BookLoop</span>
-              <span style="color: ${accent}">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-              </span>
-            </div>
-            <div class="cover-center-motif">
-              <div class="cover-icon-emblem" style="color: ${accent}; border-color: ${accent}66;">
-                ${getBookSvg(book.motif || 'moon-stars', 20)}
-              </div>
-              <h2 class="cover-title">${escapeHtml(book.title)}</h2>
-              <p class="cover-author">${escapeHtml(book.author)}</p>
-            </div>
-            <div class="cover-footer-meta">
-              <span class="cover-edition-tag">${escapeHtml(book.edition || 'Paperback Edition')}</span>
-              <span class="cover-price-badge">${escapeHtml(book.buyPrice || '₹250')}</span>
-            </div>
-          </div>
-          <div class="cover-paper-stack"></div>
-        `;
-
-        tapeEl.appendChild(spFace);
-        tapeEl.appendChild(cvFace);
-        stage3d.appendChild(tapeEl);
-
-        const tapeObj = {
-          el: tapeEl,
-          v,
-          i,
-          book,
-          spFace,
-          cvFace,
-          lift: 0,
-          targetLift: 0,
-          r: 0
-        };
-
-        // Hover tracking for lift & cursor
-        tapeEl.addEventListener('pointerenter', () => {
-          hoveredTapeObj = tapeObj;
-          if (Math.abs(tapeObj.r) > 0.5) {
-            tapeObj.targetLift = 1;
-          }
-        });
-        tapeEl.addEventListener('pointerleave', () => {
-          if (hoveredTapeObj === tapeObj) hoveredTapeObj = null;
-          tapeObj.targetLift = 0;
-        });
-
-        // Tape click handler
-        tapeEl.addEventListener('click', () => {
-          if (dragJustEnded) return;
-          const r = tapeObj.r;
-          if (Math.abs(r) < 0.5) {
-            openDetail();
-          } else {
-            T = Math.round(T + r);
-          }
-        });
-
-        tapeObjects.push(tapeObj);
-      }
+    const poolCount = M < SHELF_POOL_SIZE ? (3 * M) : SHELF_POOL_SIZE;
+    for (let k = 0; k < poolCount; k++) {
+      tapeObjects.push(createTapeSlot());
     }
 
-    // Keep s, T, and activeBookIndex synchronized with midnight-library on initial build
-    if (typeof activeBookIndex === 'number') {
-      const midIdx = books.findIndex(b => b.id === 'midnight-library');
-      const targetIdx = midIdx !== -1 ? midIdx : 6;
-      activeBookIndex = targetIdx;
-      s = N + targetIdx;
-      T = N + targetIdx;
-      if (typeof setInitialCaption === 'function' && books[activeBookIndex]) {
-        setInitialCaption(books[activeBookIndex]);
-      }
+    const midShelfIdx = shelfBooks.findIndex(b => b.id === 'midnight-library');
+    const targetShelfIdx = midShelfIdx !== -1 ? midShelfIdx : 0;
+    const startV = M + targetShelfIdx;
+    s = startV;
+    T = startV;
+
+    syncShelfWindow(startV);
+
+    const activeBook = shelfBooks[targetShelfIdx];
+    const mappedIdx = books.indexOf(activeBook);
+    activeBookIndex = mappedIdx !== -1 ? mappedIdx : 0;
+    if (typeof setInitialCaption === 'function' && activeBook) {
+      setInitialCaption(activeBook);
     }
   }
 
@@ -521,8 +620,8 @@ document.addEventListener('DOMContentLoaded', () => {
       updateGenreTabIndicator(genre, true);
 
       if (genre === 'all') {
-        // Jump back to Midnight Library
-        jumpToBookIndex(6);
+        const midIdxAll = books.findIndex(b => b.id === 'midnight-library');
+        jumpToBookIndex(midIdxAll !== -1 ? midIdxAll : 0);
       } else {
         const firstMatchIdx = books.findIndex(b => {
           const g = genre.toLowerCase();
@@ -540,12 +639,15 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   function jumpToBookIndex(targetIdx) {
-    const N = books.length;
-    if (N === 0) return;
-    const curIdx = ((Math.round(s) % N) + N) % N;
-    let diff = (targetIdx - curIdx) % N;
-    if (diff > N / 2) diff -= N;
-    if (diff < -N / 2) diff += N;
+    const M = shelfBooks.length;
+    if (M === 0 || !books[targetIdx]) return;
+    const targetBook = books[targetIdx];
+    const targetShelfIdx = shelfBooks.indexOf(targetBook);
+    const resolvedIdx = targetShelfIdx !== -1 ? targetShelfIdx : 0;
+    const curIdx = ((Math.round(s) % M) + M) % M;
+    let diff = (resolvedIdx - curIdx) % M;
+    if (diff > M / 2) diff -= M;
+    if (diff < -M / 2) diff += M;
     T = Math.round(s) + diff;
   }
   window.jumpToBookIndex = jumpToBookIndex;
@@ -971,34 +1073,59 @@ document.addEventListener('DOMContentLoaded', () => {
       s = T;
     }
 
-    const N = books.length;
-    if (N === 0) {
+    const M = shelfBooks.length;
+    if (M === 0) {
       requestAnimationFrame(tick);
       return;
     }
 
-    // Normalise loops if scrolled too far
-    if (s > 2 * N) {
-      s -= N;
-      T -= N;
-    } else if (s < N) {
-      s += N;
-      T += N;
-    }
-
-    // Active book change detection
-    const currentActiveIdx = ((Math.round(s) % N) + N) % N;
-    if (currentActiveIdx !== activeBookIndex && books[currentActiveIdx]) {
-      const dir = Math.sign(T - s) || 1;
-      activeBookIndex = currentActiveIdx;
-      updateMaskedCaption(books[activeBookIndex], dir);
-      syncTabWithBook(books[activeBookIndex]);
-    }
-
-    // Custom cursor smoothing
+    // Smooth custom cursor even across views
     cx += (mx - cx) * (1 - Math.exp(-16 * dt));
     cy += (my - cy) * (1 - Math.exp(-16 * dt));
     customCursor.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0)`;
+
+    const currentView = document.body.getAttribute('data-view');
+    if (currentView && currentView !== 'home') {
+      const hideCur = (
+        isOpen ||
+        document.body.classList.contains('drawer-open') ||
+        document.body.classList.contains('modal-open') ||
+        document.body.classList.contains('sheet-open') ||
+        customCursor.classList.contains('hidden-cursor')
+      );
+      if (hideCur) {
+        customCursor.className = 'custom-cursor hidden-cursor';
+      } else if (isHoveringInteractive) {
+        customCursor.className = 'custom-cursor state-btn';
+      } else {
+        customCursor.className = 'custom-cursor';
+      }
+      requestAnimationFrame(tick);
+      return;
+    }
+
+    // Normalise loops seamlessly modulo shelfBooks length
+    if (s > 2 * M) {
+      s -= M;
+      T -= M;
+    } else if (s < M) {
+      s += M;
+      T += M;
+    }
+
+    const centerV = Math.round(s);
+    syncShelfWindow(centerV);
+
+    // Active book change detection mapped back to canonical books array index
+    const activeShelfIdx = ((centerV % M) + M) % M;
+    const currentBook = shelfBooks[activeShelfIdx];
+    const mappedBookIdx = currentBook ? books.indexOf(currentBook) : -1;
+    if (mappedBookIdx !== -1 && mappedBookIdx !== activeBookIndex) {
+      const dir = Math.sign(T - s) || 1;
+      activeBookIndex = mappedBookIdx;
+      updateMaskedCaption(books[activeBookIndex], dir);
+      syncTabWithBook(books[activeBookIndex]);
+    }
 
     // Tilt towards cursor on open cover
     const stageRect = shelfStage.getBoundingClientRect();
@@ -1051,17 +1178,22 @@ document.addEventListener('DOMContentLoaded', () => {
       playRing.style.pointerEvents = playScale > 0.1 ? 'auto' : 'none';
     }
 
-    // Update each of the tapes in 3D space
+    // Update each of the visible virtualized tapes in 3D space
     const W = shelfStage.clientWidth;
-    const totalTapes = 3 * N;
+    const totalSmallTapes = 3 * M;
 
     for (let j = 0; j < tapeObjects.length; j++) {
       const tape = tapeObjects[j];
       const v = tape.v;
 
-      let r = (v - s) % totalTapes;
-      if (r > totalTapes / 2) r -= totalTapes;
-      if (r < -totalTapes / 2) r += totalTapes;
+      let r;
+      if (M < SHELF_POOL_SIZE) {
+        r = (v - s) % totalSmallTapes;
+        if (r > totalSmallTapes / 2) r -= totalSmallTapes;
+        if (r < -totalSmallTapes / 2) r += totalSmallTapes;
+      } else {
+        r = v - s;
+      }
       tape.r = r;
 
       // Continuous step B(r)
@@ -3211,13 +3343,54 @@ document.addEventListener('DOMContentLoaded', () => {
     const client = window.supabaseClient;
     if (!client) return;
 
+    // 1. Check for any error captured during early recovery token parsing (e.g. otp_expired)
+    const recoveryError = (typeof window.isRecoveryModeActive === 'function' && window.__bookloopRecoveryError) ||
+                          sessionStorage.getItem('bookloop_recovery_error');
+    if (recoveryError) {
+      if (typeof window.clearRecoveryMode === 'function') window.clearRecoveryMode();
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', window.location.origin + window.location.pathname);
+      }
+      setTimeout(() => {
+        showToast(recoveryError);
+        showForgotForm();
+        openModal('auth-modal-backdrop');
+        const forgotMsg = document.getElementById('forgot-msg-container');
+        if (forgotMsg) {
+          forgotMsg.className = 'auth-status-banner error';
+          forgotMsg.textContent = recoveryError;
+          forgotMsg.style.display = 'block';
+        }
+      }, 350);
+      return;
+    }
+
+    // 2. Check if URL contains password recovery hash/params or early detected flag
+    const hash = window.location.hash || '';
+    const params = new URLSearchParams(window.location.search);
+    const isRecovery = (typeof window.isRecoveryModeActive === 'function' && window.isRecoveryModeActive()) ||
+                       hash.includes('type=recovery') ||
+                       params.get('type') === 'recovery';
+
+    if (isRecovery) {
+      console.log('BookLoop: Active password recovery session detected.');
+      sessionStorage.setItem('bookloop_recovery_mode', 'true');
+      setTimeout(openResetPasswordModal, 250);
+    }
+
     try {
       const { data: { session } } = await client.auth.getSession();
       if (session?.user) {
-        const userObj = await resolveUserProfile(session.user);
-        setStoredUser(userObj);
-        updateAuthUI();
-        await syncUserWishlistOnLogin(session.user);
+        // If in recovery mode, DO NOT treat the user as logged in yet!
+        if (sessionStorage.getItem('bookloop_recovery_mode') === 'true') {
+          console.log('BookLoop: Recovery session active. Enforcing Set New Password modal.');
+          setTimeout(openResetPasswordModal, 150);
+        } else {
+          const userObj = await resolveUserProfile(session.user);
+          setStoredUser(userObj);
+          updateAuthUI();
+          await syncUserWishlistOnLogin(session.user);
+        }
       } else if (!getStoredUser()?.loggedIn) {
         setStoredUser(null);
         updateAuthUI();
@@ -3225,7 +3398,17 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       client.auth.onAuthStateChange(async (event, newSession) => {
-        if (event === 'SIGNED_IN' && newSession?.user) {
+        if (event === 'PASSWORD_RECOVERY') {
+          console.log('Supabase PASSWORD_RECOVERY event received');
+          sessionStorage.setItem('bookloop_recovery_mode', 'true');
+          openResetPasswordModal();
+        } else if (event === 'SIGNED_IN' && newSession?.user) {
+          // If in recovery mode, enforce the Set New Password modal and do not show normal logged-in state
+          if (sessionStorage.getItem('bookloop_recovery_mode') === 'true') {
+            console.log('BookLoop: SIGNED_IN during recovery mode. Showing Set New Password modal.');
+            openResetPasswordModal();
+            return;
+          }
           const userObj = await resolveUserProfile(newSession.user);
           setStoredUser(userObj);
           updateAuthUI();
@@ -3249,15 +3432,35 @@ document.addEventListener('DOMContentLoaded', () => {
   const tabSignupBtn = document.getElementById('tab-signup-btn');
   const loginForm = document.getElementById('login-form');
   const signupForm = document.getElementById('signup-form');
+  const forgotForm = document.getElementById('forgot-form');
+  const authTabsBar = document.getElementById('auth-tabs-bar');
+  const authModalPill = document.getElementById('auth-modal-pill');
+  const authModalTitle = document.getElementById('auth-modal-title');
+  const linkForgotPassword = document.getElementById('link-forgot-password');
+  const switchFromForgotToLogin = document.getElementById('switch-from-forgot-to-login');
   const switchToSignup = document.getElementById('switch-to-signup');
   const switchToLogin = document.getElementById('switch-to-login');
   const authCloseBtn = document.getElementById('auth-close-btn');
+
+  // Reset Password Modal elements
+  const resetPasswordBackdrop = document.getElementById('reset-password-backdrop');
+  const resetPasswordForm = document.getElementById('reset-password-form');
+  const resetCloseBtn = document.getElementById('reset-close-btn');
+  const resetMsgContainer = document.getElementById('reset-msg-container');
+  const resetSuccessBox = document.getElementById('reset-success-box');
+  const btnResetDoneLogin = document.getElementById('btn-reset-done-login');
 
   function showLoginForm() {
     if (tabLoginBtn) tabLoginBtn.classList.add('active');
     if (tabSignupBtn) tabSignupBtn.classList.remove('active');
     if (loginForm) loginForm.style.display = 'flex';
     if (signupForm) signupForm.style.display = 'none';
+    if (forgotForm) forgotForm.style.display = 'none';
+    if (authTabsBar) authTabsBar.style.display = 'flex';
+    if (authModalPill) authModalPill.textContent = 'ACCOUNT';
+    if (authModalTitle) authModalTitle.textContent = 'Welcome to BookLoop';
+    const forgotMsg = document.getElementById('forgot-msg-container');
+    if (forgotMsg) forgotMsg.style.display = 'none';
   }
 
   function showSignupForm() {
@@ -3265,12 +3468,232 @@ document.addEventListener('DOMContentLoaded', () => {
     if (tabLoginBtn) tabLoginBtn.classList.remove('active');
     if (signupForm) signupForm.style.display = 'flex';
     if (loginForm) loginForm.style.display = 'none';
+    if (forgotForm) forgotForm.style.display = 'none';
+    if (authTabsBar) authTabsBar.style.display = 'flex';
+    if (authModalPill) authModalPill.textContent = 'ACCOUNT';
+    if (authModalTitle) authModalTitle.textContent = 'Welcome to BookLoop';
+    const forgotMsg = document.getElementById('forgot-msg-container');
+    if (forgotMsg) forgotMsg.style.display = 'none';
   }
+
+  function showForgotForm() {
+    if (loginForm) loginForm.style.display = 'none';
+    if (signupForm) signupForm.style.display = 'none';
+    if (forgotForm) {
+      forgotForm.style.display = 'flex';
+      const forgotEmail = document.getElementById('forgot-email');
+      const loginEmail = document.getElementById('login-email');
+      if (forgotEmail && loginEmail && loginEmail.value) {
+        forgotEmail.value = loginEmail.value;
+      }
+    }
+    if (authTabsBar) authTabsBar.style.display = 'none';
+    if (authModalPill) authModalPill.textContent = 'RECOVERY';
+    if (authModalTitle) authModalTitle.textContent = 'Reset Password';
+    const forgotMsg = document.getElementById('forgot-msg-container');
+    if (forgotMsg) forgotMsg.style.display = 'none';
+  }
+
+  function openResetPasswordModal() {
+    closeModal('auth-modal-backdrop');
+    if (resetPasswordForm) {
+      resetPasswordForm.style.display = 'flex';
+      resetPasswordForm.reset();
+    }
+    if (resetSuccessBox) resetSuccessBox.style.display = 'none';
+    if (resetMsgContainer) resetMsgContainer.style.display = 'none';
+    openModal('reset-password-backdrop');
+  }
+
+  window.openResetPasswordModal = openResetPasswordModal;
+  window.showForgotForm = showForgotForm;
+  window.showLoginForm = showLoginForm;
+  window.showSignupForm = showSignupForm;
 
   if (tabLoginBtn) tabLoginBtn.addEventListener('click', showLoginForm);
   if (tabSignupBtn) tabSignupBtn.addEventListener('click', showSignupForm);
+  if (linkForgotPassword) linkForgotPassword.addEventListener('click', (e) => { e.preventDefault(); showForgotForm(); });
+  if (switchFromForgotToLogin) switchFromForgotToLogin.addEventListener('click', (e) => { e.preventDefault(); showLoginForm(); });
   if (switchToSignup) switchToSignup.addEventListener('click', (e) => { e.preventDefault(); showSignupForm(); });
   if (switchToLogin) switchToLogin.addEventListener('click', (e) => { e.preventDefault(); showLoginForm(); });
+
+  if (resetCloseBtn) {
+    resetCloseBtn.addEventListener('click', async () => {
+      closeModal('reset-password-backdrop');
+      if (typeof window.isRecoveryModeActive === 'function' && window.isRecoveryModeActive()) {
+        if (typeof window.clearRecoveryMode === 'function') window.clearRecoveryMode();
+        if (window.supabaseClient) {
+          try { await window.supabaseClient.auth.signOut(); } catch (e) {}
+        }
+        setStoredUser(null);
+        updateAuthUI();
+      }
+    });
+  }
+
+  if (btnResetDoneLogin) {
+    btnResetDoneLogin.addEventListener('click', () => {
+      closeModal('reset-password-backdrop');
+      if (typeof window.clearRecoveryMode === 'function') window.clearRecoveryMode();
+      showLoginForm();
+      openModal('auth-modal-backdrop');
+    });
+  }
+
+  // Handle Forgot Password Submit
+  if (forgotForm) {
+    forgotForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('forgot-email')?.value.trim();
+      const submitBtn = document.getElementById('btn-forgot-submit');
+      const msgBox = document.getElementById('forgot-msg-container');
+
+      if (!email) {
+        showToast('Please enter your email address');
+        return;
+      }
+
+      const client = window.supabaseClient;
+      if (!client) {
+        showToast('Supabase client not initialized');
+        return;
+      }
+
+      const originalText = submitBtn ? submitBtn.innerHTML : '<span>Send Reset Link</span>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Sending Link...</span>';
+      }
+
+      try {
+        // Construct recovery redirect URL dynamically for localhost and Netlify production
+        const redirectTo = window.location.origin + window.location.pathname;
+        const { error } = await client.auth.resetPasswordForEmail(email, {
+          redirectTo: redirectTo
+        });
+
+        if (error) {
+          console.warn('Supabase resetPasswordForEmail warning:', error);
+          if (error.status === 429) {
+            showToast('Too many requests. Please wait a moment before trying again.');
+          }
+        }
+
+        // Always display clear confirmation message
+        if (msgBox) {
+          msgBox.className = 'auth-status-banner success';
+          msgBox.textContent = 'If an account exists with this email, a password reset link has been sent.';
+          msgBox.style.display = 'block';
+        }
+        showToast('Password reset link sent to your email');
+      } catch (err) {
+        console.error('Password reset error:', err);
+        if (msgBox) {
+          msgBox.className = 'auth-status-banner success';
+          msgBox.textContent = 'If an account exists with this email, a password reset link has been sent.';
+          msgBox.style.display = 'block';
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalText;
+        }
+      }
+    });
+  }
+
+  // Handle Reset Password Form Submit (updateUser)
+  if (resetPasswordForm) {
+    resetPasswordForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const newPassword = document.getElementById('reset-new-password')?.value;
+      const confirmPassword = document.getElementById('reset-confirm-password')?.value;
+      const submitBtn = document.getElementById('btn-reset-password-submit');
+      const msgBox = document.getElementById('reset-msg-container');
+
+      if (!newPassword || newPassword.length < 6) {
+        if (msgBox) {
+          msgBox.className = 'auth-status-banner error';
+          msgBox.textContent = 'Password must be at least 6 characters.';
+          msgBox.style.display = 'block';
+        }
+        showToast('Password must be at least 6 characters');
+        return;
+      }
+
+      if (newPassword !== confirmPassword) {
+        if (msgBox) {
+          msgBox.className = 'auth-status-banner error';
+          msgBox.textContent = 'Passwords do not match. Please re-enter.';
+          msgBox.style.display = 'block';
+        }
+        showToast('Passwords do not match');
+        return;
+      }
+
+      const client = window.supabaseClient;
+      if (!client) {
+        showToast('Supabase client not initialized');
+        return;
+      }
+
+      const originalText = submitBtn ? submitBtn.innerHTML : '<span>Save New Password</span>';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span>Updating Password...</span>';
+      }
+
+      try {
+        const { data, error } = await client.auth.updateUser({
+          password: newPassword
+        });
+
+        if (error) {
+          if (msgBox) {
+            msgBox.className = 'auth-status-banner error';
+            msgBox.textContent = error.message || 'Failed to update password. Session may have expired.';
+            msgBox.style.display = 'block';
+          }
+          showToast(error.message || 'Failed to update password');
+          return;
+        }
+
+        // Clean up recovery mode flag and URL tokens without reloading
+        if (typeof window.clearRecoveryMode === 'function') {
+          window.clearRecoveryMode();
+        } else {
+          sessionStorage.removeItem('bookloop_recovery_mode');
+        }
+
+        if (window.history && window.history.replaceState) {
+          const cleanUrl = window.location.origin + window.location.pathname;
+          window.history.replaceState(null, '', cleanUrl);
+        }
+
+        if (resetPasswordForm) resetPasswordForm.style.display = 'none';
+        if (resetSuccessBox) resetSuccessBox.style.display = 'block';
+        showToast('Password updated successfully!');
+
+        if (data?.user) {
+          const userObj = await resolveUserProfile(data.user);
+          setStoredUser(userObj);
+          updateAuthUI();
+        }
+      } catch (err) {
+        console.error('Update password error:', err);
+        if (msgBox) {
+          msgBox.className = 'auth-status-banner error';
+          msgBox.textContent = err.message || 'An error occurred while updating your password.';
+          msgBox.style.display = 'block';
+        }
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalText;
+        }
+      }
+    });
+  }
 
   if (headerLoginBtn) {
     headerLoginBtn.addEventListener('click', () => {
@@ -3812,6 +4235,8 @@ document.addEventListener('DOMContentLoaded', () => {
   ];
 
   let currentView = 'home';
+  let activeBrowseQuery = '';
+  let activeBrowseGenre = 'all';
 
   function setNavActive(viewName) {
     const idx = (viewName === 'home') ? 0 : 1;
@@ -3857,8 +4282,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (viewName === 'browse') {
       renderBrowseBooks();
     } else {
-      if (window.bookGlobeController) {
-        window.bookGlobeController.pause();
+      if (window.driftWallController) {
+        window.driftWallController.pause();
       }
     }
 
@@ -3894,8 +4319,6 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
   // --- 24c. COMBINED BROWSE BOOKS VIEW LOGIC ---
   // =========================================================================
-  let activeBrowseQuery = '';
-  let activeBrowseGenre = 'all';
 
   function formatGenreLabel(g) {
     if (!g || g === 'all') return 'All Genres';
@@ -3912,23 +4335,23 @@ document.addEventListener('DOMContentLoaded', () => {
     const q = activeBrowseQuery.toLowerCase().trim();
     const genre = (activeBrowseGenre || 'all').toLowerCase();
 
-    // 3D Book Globe Toggle: When no search & genre='all', display Book Globe; otherwise stacked grid
+    // DriftWall Toggle: When no search & genre='all', display DriftWall; otherwise stacked grid
     const isDefaultBrowse = (!q && (genre === 'all' || !genre));
-    const globeContainer = document.getElementById('book-globe-container');
-    if (globeContainer) {
+    const driftContainer = document.getElementById('drift-wall-container');
+    if (driftContainer) {
       if (isDefaultBrowse) {
-        globeContainer.style.display = 'block';
-        if (window.bookGlobeController) {
-          window.bookGlobeController.resume();
+        driftContainer.style.display = 'block';
+        if (window.driftWallController) {
+          window.driftWallController.resume();
         }
         grid.style.display = 'none';
         if (countText && countText.parentElement) {
           countText.parentElement.style.display = 'none';
         }
       } else {
-        globeContainer.style.display = 'none';
-        if (window.bookGlobeController) {
-          window.bookGlobeController.pause();
+        driftContainer.style.display = 'none';
+        if (window.driftWallController) {
+          window.driftWallController.pause();
         }
         grid.style.display = 'grid';
         if (countText && countText.parentElement) {

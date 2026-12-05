@@ -156,7 +156,7 @@ void main() {
       grain: 0.0,
       fade: 0,
       opacity: 1,
-      resolution: isMobile ? 0.9 : 1.2,
+      resolution: isMobile ? 0.85 : 1.0,
       paused: false
     }, window.IRIDESCENCE_CONFIG || {});
 
@@ -462,7 +462,7 @@ void main() {
     };
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2) * config.resolution;
+      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.0 : 1.25) * config.resolution;
       state.width = Math.max(1, window.innerWidth);
       state.height = Math.max(1, window.innerHeight);
       canvas.width = Math.max(1, Math.round(state.width * dpr));

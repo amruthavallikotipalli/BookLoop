@@ -915,7 +915,7 @@ select {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin-bottom: 28px;
+  margin-bottom: 0;
   flex-wrap: wrap;
 }
 
@@ -965,130 +965,6 @@ select {
   transform: translateX(4px);
 }
 
-.btn-story-glass {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #0f172a;
-  font-family: var(--font-sans);
-  font-size: 15px;
-  font-weight: 700;
-  padding: 13px 26px;
-  border-radius: 9999px;
-  border: 1.5px solid rgba(255, 255, 255, 0.95);
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08), inset 0 1.5px 1.5px #ffffff;
-  transition: all 0.2s ease;
-}
-
-.btn-story-glass:hover {
-  background: #ffffff;
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
-}
-
-.btn-story-glass:active {
-  transform: scale(0.96);
-}
-
-.btn-story-glass .play-disc {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: #0f172a;
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
-}
-
-/* Reader Avatars & Social Proof */
-.hero-social-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  position: relative;
-}
-
-@media (max-width: 992px) {
-  .hero-social-row {
-    justify-content: center;
-  }
-}
-
-.reader-avatar-stack {
-  display: flex;
-  align-items: center;
-}
-
-.reader-avatar-stack .avatar-face {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 2.5px solid #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  margin-left: -10px;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
-}
-
-.reader-avatar-stack .avatar-face:first-child {
-  margin-left: 0;
-}
-
-.avatar-face.av-pink {
-  background: linear-gradient(135deg, #ffc2df 0%, #ff2a85 100%);
-}
-
-.avatar-face.av-lime {
-  background: linear-gradient(135deg, #e8ff80 0%, #ccff00 100%);
-}
-
-.avatar-face.av-lavender {
-  background: linear-gradient(135deg, #e9d5ff 0%, #c084fc 100%);
-}
-
-.social-text-block {
-  display: flex;
-  flex-direction: column;
-  font-size: 13px;
-  color: #0f172a;
-  line-height: 1.3;
-  text-align: left;
-}
-
-.social-text-block strong {
-  font-weight: 800;
-  font-size: 14px;
-}
-
-/* Handwritten Note with Arrow in Caveat */
-.hero-handwritten-note {
-  font-family: var(--font-handwritten);
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--hot-pink);
-  transform: rotate(-5deg);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 8px;
-  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.85);
-  user-select: none;
-}
-
-.hero-handwritten-note .note-arrow {
-  font-size: 26px;
-  transform: scaleX(-1) rotate(15deg);
-  display: inline-block;
-}
-
 /* Right Column: 3D Retro Computer, Slime, CD, 3D Cursor Arrow */
 .hero-objects-col {
   position: relative;
@@ -1126,7 +1002,6 @@ select {
   right: 10px;
   z-index: 1;
   pointer-events: none;
-  filter: drop-shadow(0 20px 35px rgba(255, 42, 133, 0.42));
   animation: slimeSquish 8s ease-in-out infinite;
 }
 
@@ -3590,6 +3465,141 @@ select {
   color: #64748b;
   margin-top: 4px;
   letter-spacing: 0.04em;
+}
+
+.genre-card-icon,
+.genre-card-text {
+  position: relative;
+  z-index: 2;
+}
+
+.genre-card-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.genre-bg-cover {
+  position: absolute;
+  width: 68px;
+  height: 98px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.2);
+  opacity: 0.62;
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease;
+}
+
+.genre-bg-cover-primary {
+  top: 12px;
+  right: 10px;
+  transform: rotate(10deg);
+}
+
+.genre-bg-cover-secondary {
+  bottom: 10px;
+  left: 10px;
+  transform: rotate(-12deg);
+}
+
+.genre-card:hover .genre-bg-cover {
+  opacity: 0.82;
+}
+
+.genre-card:hover .genre-bg-cover-primary {
+  transform: rotate(6deg) scale(1.06);
+}
+
+.genre-card:hover .genre-bg-cover-secondary {
+  transform: rotate(-8deg) scale(1.06);
+}
+
+.genre-y2k-tag {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(255, 42, 133, 0.14);
+  color: #be185d;
+  border: 1px solid rgba(255, 42, 133, 0.35);
+}
+
+.genre-y2k-tag.comics-tag {
+  background: rgba(204, 255, 0, 0.85);
+  color: #0f172a;
+  border: 1.5px solid #0f172a;
+}
+
+/* Manga Card Visual Identity: Energetic Anime Speed-Lines + Pink/Lime Y2K Sheen */
+.genre-card-manga {
+  background: linear-gradient(135deg, rgba(255, 240, 248, 0.94) 0%, rgba(255, 255, 255, 0.9) 55%, rgba(244, 255, 214, 0.92) 100%);
+  border-color: rgba(255, 42, 133, 0.45);
+}
+
+.genre-card-manga::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.88) 24%, rgba(255, 255, 255, 0.08) 72%);
+}
+
+.manga-speed-burst {
+  position: absolute;
+  inset: -40%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 42, 133, 0.09) 0deg 6deg,
+    transparent 6deg 18deg
+  );
+  opacity: 0.9;
+}
+
+.genre-icon-manga {
+  background: linear-gradient(135deg, #fff0f7 0%, #f5ffcf 100%);
+  border-color: #ff2a85;
+}
+
+/* Comics Card Visual Identity: Halftone Dots + Crisp Panel Framing */
+.genre-card-comics {
+  background: linear-gradient(145deg, rgba(240, 249, 255, 0.94) 0%, rgba(255, 255, 255, 0.92) 52%, rgba(254, 243, 199, 0.92) 100%);
+  border-color: #0f172a;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08), inset 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+.genre-card-comics:hover {
+  box-shadow: 4px 10px 0 #ff2a85, 0 18px 38px rgba(15, 23, 42, 0.16);
+}
+
+.genre-card-comics::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.9) 24%, rgba(255, 255, 255, 0.08) 72%);
+}
+
+.comics-halftone-overlay {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.14) 1.4px, transparent 1.4px);
+  background-size: 9px 9px;
+}
+
+.genre-icon-comics {
+  background: linear-gradient(135deg, #ccff00 0%, #fef08a 100%);
+  border: 2px solid #0f172a;
 }
 
 /* ==========================================================================
@@ -7609,16 +7619,6 @@ gap: 14px;
 
 .genre-card:hover .genre-sticker-img {
   transform: scale(1.12) rotate(-3deg);
-}
-
-.hero-guitar-sticker {
-  width: 22px;
-  height: 22px;
-  object-fit: contain;
-  vertical-align: middle;
-  margin-right: 4px;
-  transform: rotate(-12deg);
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
 }
 
 .hunt-guitar-sticker {

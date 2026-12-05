@@ -131,6 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         });
         if (typeof buildShelf === 'function') buildShelf(books);
+        if (typeof updateGenreTileCounts === 'function') updateGenreTileCounts();
         renderFeaturedGrid();
       }
     } catch (err) {
@@ -608,13 +609,14 @@ document.addEventListener('DOMContentLoaded', () => {
       updateGenreTabIndicator(activeGenre, true);
       return;
     }
-    const primaryGenre = book.genres[0] || 'fiction';
+    const rawPrimary = (Array.isArray(book.genres) && book.genres[0]) ? book.genres[0] : (book.genre || 'fiction');
+    const primaryGenre = normalizeGenreSlug(rawPrimary);
     updateGenreTabIndicator(primaryGenre, true);
   }
 
   genreTabs.forEach(tab => {
     tab.addEventListener('click', () => {
-      const genre = tab.getAttribute('data-genre') || 'all';
+      const genre = normalizeGenreSlug(tab.getAttribute('data-genre') || 'all');
       activeGenre = genre;
       activeGridGenre = genre;
       updateGenreTabIndicator(genre, true);
@@ -623,11 +625,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const midIdxAll = books.findIndex(b => b.id === 'midnight-library');
         jumpToBookIndex(midIdxAll !== -1 ? midIdxAll : 0);
       } else {
-        const firstMatchIdx = books.findIndex(b => {
-          const g = genre.toLowerCase();
-          return (Array.isArray(b.genres) && b.genres.some(x => x.toLowerCase() === g)) ||
-                 (b.genre && b.genre.toLowerCase() === g);
-        });
+        const firstMatchIdx = books.findIndex(b => bookMatchesGenre(b, genre));
         if (firstMatchIdx !== -1) {
           jumpToBookIndex(firstMatchIdx);
         }
@@ -2230,7 +2228,68 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Genre aisle navigation buttons (smooth scroll carousel)
+  const GENRE_ALIASES = {
+    all: 'all',
+    'all-genres': 'all',
+    fiction: 'fiction',
+    'non-fiction': 'non-fiction',
+    nonfiction: 'non-fiction',
+    educational: 'non-fiction',
+    mystery: 'mystery',
+    'mystery-thriller': 'mystery',
+    'mystery-&-thriller': 'mystery',
+    'sci-fi': 'sci-fi',
+    scifi: 'sci-fi',
+    'science-fiction': 'sci-fi',
+    'self-help': 'self-help',
+    selfhelp: 'self-help',
+    manga: 'manga',
+    comics: 'comics',
+    fantasy: 'fantasy',
+    horror: 'horror',
+    romance: 'romance',
+    thriller: 'thriller',
+    'young-adult': 'young-adult',
+    youngadult: 'young-adult',
+    classics: 'classics',
+    adventure: 'adventure'
+  };
+
+  const GENRE_DISPLAY_LABELS = {
+    all: 'All Genres',
+    fiction: 'Fiction',
+    'non-fiction': 'Non-Fiction',
+    mystery: 'Mystery',
+    'sci-fi': 'Sci-Fi',
+    'self-help': 'Self-Help',
+    manga: 'Manga',
+    comics: 'Comics',
+    fantasy: 'Fantasy',
+    horror: 'Horror',
+    romance: 'Romance',
+    thriller: 'Thriller',
+    'young-adult': 'Young Adult',
+    classics: 'Classics',
+    adventure: 'Adventure'
+  };
+
+  function normalizeGenreSlug(rawGenre) {
+    if (!rawGenre) return 'all';
+    const slug = String(rawGenre).trim().toLowerCase().replace(/\s+/g, '-');
+    return GENRE_ALIASES[slug] || slug;
+  }
+
+  function bookMatchesGenre(book, targetGenre) {
+    const g = normalizeGenreSlug(targetGenre);
+    if (!g || g === 'all') return true;
+    if (normalizeGenreSlug(book.genre) === g) return true;
+    if (Array.isArray(book.genres)) {
+      return book.genres.some(tag => normalizeGenreSlug(tag) === g);
+    }
+    return false;
+  }
+
+  // Genre aisle navigation buttons (smooth scroll carousel on mobile)
   const genrePrev = document.getElementById('genre-prev');
   const genreNext = document.getElementById('genre-next');
   const genresGrid = document.querySelector('.genres-grid');
@@ -2243,20 +2302,24 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Genre card click interaction: switch shelf tab and scroll to shelf
-  document.querySelectorAll('.genre-card').forEach(card => {
-    card.addEventListener('click', () => {
-      const g = card.getAttribute('data-genre') || 'all';
-      const targetTab = document.querySelector(`.genre-tab-btn[data-genre="${g}"]`);
-      if (targetTab) {
-        targetTab.click();
-        const shelf = document.getElementById('shelf-container');
-        if (shelf) {
-          shelf.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
+  function updateGenreTileCounts() {
+    const cards = document.querySelectorAll('#browse-genres .genre-card');
+    cards.forEach(card => {
+      const rawGenre = card.getAttribute('data-genre');
+      if (!rawGenre) return;
+      const slug = normalizeGenreSlug(rawGenre);
+      const count = books.filter(b => bookMatchesGenre(b, slug)).length;
+      const countEl = card.querySelector('.genre-card-count');
+      if (countEl) {
+        countEl.textContent = `${count} ${count === 1 ? 'title' : 'titles'}`;
       }
     });
-  });
+    const counterLabel = document.getElementById('genre-aisles-count-label');
+    if (counterLabel && cards.length > 0) {
+      counterLabel.textContent = `${cards.length} categories`;
+    }
+  }
+  updateGenreTileCounts();
 
   // --- 17. DYNAMIC FEATURED BOOKS GRID ("Stories Worth Sharing") ---
   let showAllFeatured = true;
@@ -4263,10 +4326,48 @@ document.addEventListener('DOMContentLoaded', () => {
     if (document.body) document.body.scrollTop = 0;
   }
 
-  function switchView(viewName, updateHistory = true) {
+  function buildBrowseHash(genreSlug = activeBrowseGenre) {
+    const g = normalizeGenreSlug(genreSlug);
+    return (g && g !== 'all') ? `#browse?genre=${encodeURIComponent(g)}` : '#browse';
+  }
+
+  function parseViewHash(rawHash = window.location.hash) {
+    const clean = String(rawHash || '').replace(/^#/, '');
+    if (!clean) return { view: 'home', genre: null };
+    const [rawPath, rawQuery] = clean.split('?');
+    const parts = rawPath.split('/').filter(Boolean);
+    let view = (parts[0] || 'home').toLowerCase();
+    if (view === 'search' || view === 'explore') view = 'browse';
+
+    let genre = null;
+    if (rawQuery) {
+      const params = new URLSearchParams(rawQuery);
+      const qGenre = params.get('genre');
+      if (qGenre) genre = normalizeGenreSlug(qGenre);
+    } else if (view === 'browse' && parts[1]) {
+      genre = normalizeGenreSlug(parts[1]);
+    }
+    return { view, genre };
+  }
+
+  function syncBrowseChips(genreSlug = activeBrowseGenre) {
+    const g = normalizeGenreSlug(genreSlug);
+    document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => {
+      const chipGenre = normalizeGenreSlug(c.getAttribute('data-genre') || 'all');
+      c.classList.toggle('active', chipGenre === g);
+    });
+  }
+
+  function switchView(viewName, updateHistory = true, explicitGenre = null) {
     // Normalise legacy 'search' and 'explore' views into unified 'browse'
     if (viewName === 'search' || viewName === 'explore') viewName = 'browse';
     if (viewName !== 'home' && viewName !== 'browse') viewName = 'home';
+
+    if (explicitGenre !== null && explicitGenre !== undefined) {
+      activeBrowseGenre = normalizeGenreSlug(explicitGenre);
+    } else {
+      activeBrowseGenre = normalizeGenreSlug(activeBrowseGenre);
+    }
 
     currentView = viewName;
     document.body.setAttribute('data-view', viewName);
@@ -4276,10 +4377,12 @@ document.addEventListener('DOMContentLoaded', () => {
     scrollToPageTop();
 
     if (updateHistory) {
-      history.pushState({ view: viewName }, '', '#' + viewName);
+      const nextHash = (viewName === 'browse') ? buildBrowseHash(activeBrowseGenre) : '#home';
+      history.pushState({ view: viewName, genre: activeBrowseGenre }, '', nextHash);
     }
 
     if (viewName === 'browse') {
+      syncBrowseChips(activeBrowseGenre);
       renderBrowseBooks();
     } else {
       if (window.driftWallController) {
@@ -4293,11 +4396,25 @@ document.addEventListener('DOMContentLoaded', () => {
     setTimeout(scrollToPageTop, 100);
   }
 
+  function navigateToBrowse({ genre = 'all', query = undefined, updateHistory = true } = {}) {
+    activeBrowseGenre = normalizeGenreSlug(genre);
+    if (query !== undefined) {
+      activeBrowseQuery = String(query || '').trim();
+      const inputEl = document.getElementById('browse-search-input') || document.getElementById('dedicated-search-input');
+      const clearEl = document.getElementById('browse-search-clear-btn') || document.getElementById('search-clear-btn');
+      if (inputEl) inputEl.value = activeBrowseQuery;
+      if (clearEl) clearEl.style.display = activeBrowseQuery ? 'inline-flex' : 'none';
+    }
+    syncBrowseChips(activeBrowseGenre);
+    switchView('browse', updateHistory, activeBrowseGenre);
+  }
+
   // Handle browser back/forward
   window.addEventListener('popstate', (e) => {
-    let view = (e.state && e.state.view) ? e.state.view : (window.location.hash.replace('#', '') || 'home');
-    if (view === 'search' || view === 'explore') view = 'browse';
-    switchView(view, false);
+    const parsed = parseViewHash(window.location.hash);
+    const view = (e.state && e.state.view) ? e.state.view : parsed.view;
+    const genre = (e.state && e.state.genre) ? e.state.genre : parsed.genre;
+    switchView(view, false, genre);
     scrollToPageTop();
     requestAnimationFrame(scrollToPageTop);
     setTimeout(scrollToPageTop, 50);
@@ -4305,10 +4422,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Initial load: read hash
   (function initViewFromHash() {
-    let hash = window.location.hash.replace('#', '');
-    if (hash === 'search' || hash === 'explore') hash = 'browse';
-    if (hash === 'browse' || hash === 'home') {
-      switchView(hash, false);
+    const { view, genre } = parseViewHash(window.location.hash);
+    if (view === 'browse' || view === 'home') {
+      switchView(view, false, genre);
     } else {
       document.body.setAttribute('data-view', 'home');
       setNavActive('home');
@@ -4321,8 +4437,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // =========================================================================
 
   function formatGenreLabel(g) {
-    if (!g || g === 'all') return 'All Genres';
-    return g.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    const slug = normalizeGenreSlug(g);
+    return GENRE_DISPLAY_LABELS[slug] || slug.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
 
   function renderBrowseBooks() {
@@ -4333,7 +4449,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const wishlist = getWishlist();
     const q = activeBrowseQuery.toLowerCase().trim();
-    const genre = (activeBrowseGenre || 'all').toLowerCase();
+    const genre = normalizeGenreSlug(activeBrowseGenre || 'all');
+    syncBrowseChips(genre);
 
     // DriftWall Toggle: When no search & genre='all', display DriftWall; otherwise stacked grid
     const isDefaultBrowse = (!q && (genre === 'all' || !genre));
@@ -4362,11 +4479,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let results = books.filter(b => {
       // 1. Genre filter
-      const genreMatch = (genre === 'all')
-        ? true
-        : ((Array.isArray(b.genres) && b.genres.map(x => x.toLowerCase()).includes(genre)) ||
-           ((b.genre || '').toLowerCase() === genre));
-      if (!genreMatch) return false;
+      if (!bookMatchesGenre(b, genre)) return false;
 
       // 2. Text search query within the genre
       if (!q) return true;
@@ -4550,39 +4663,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (browseResetBtn) {
     browseResetBtn.addEventListener('click', () => {
-      activeBrowseQuery = '';
-      activeBrowseGenre = 'all';
-      if (browseSearchInput) browseSearchInput.value = '';
-      if (browseSearchClear) browseSearchClear.style.display = 'none';
-      document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => {
-        c.classList.toggle('active', c.getAttribute('data-genre') === 'all');
-      });
-      renderBrowseBooks();
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
   // Wire genre filter chips in Browse Books view
   document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(chip => {
     chip.addEventListener('click', () => {
-      activeBrowseGenre = chip.getAttribute('data-genre') || 'all';
-      document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => c.classList.remove('active'));
-      chip.classList.add('active');
+      activeBrowseGenre = normalizeGenreSlug(chip.getAttribute('data-genre') || 'all');
+      syncBrowseChips(activeBrowseGenre);
+      if (currentView === 'browse') {
+        history.replaceState({ view: 'browse', genre: activeBrowseGenre }, '', buildBrowseHash(activeBrowseGenre));
+      }
       renderBrowseBooks();
     });
   });
 
-  // Wire Home Browse-by-Genre Tiles & Marquee
+  // Wire Home Browse-by-Genre Tiles & Marquee via shared navigation logic
   document.querySelectorAll('.genre-card, .genre-marquee-item').forEach(card => {
     card.addEventListener('click', () => {
       const g = card.getAttribute('data-genre');
-      if (g) {
-        activeBrowseGenre = g.toLowerCase();
-        switchView('browse');
-        document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => {
-          c.classList.toggle('active', c.getAttribute('data-genre') === activeBrowseGenre);
-        });
-        renderBrowseBooks();
-      }
+      if (!g) return;
+      navigateToBrowse({ genre: g, query: '' });
     });
   });
 
@@ -4599,21 +4701,21 @@ document.addEventListener('DOMContentLoaded', () => {
   if (navBrowseLink) {
     navBrowseLink.addEventListener('click', (e) => {
       e.preventDefault();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
   if (navSearchLink) {
     navSearchLink.addEventListener('click', (e) => {
       e.preventDefault();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
   if (navExploreLink) {
     navExploreLink.addEventListener('click', (e) => {
       e.preventDefault();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
@@ -4627,7 +4729,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (footerCuratedLink) {
     footerCuratedLink.addEventListener('click', (e) => {
       e.preventDefault();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
@@ -4643,7 +4745,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (headerSearchBtn) {
     headerSearchBtn.addEventListener('click', () => {
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
       setTimeout(() => {
         const input = document.getElementById('browse-search-input') || document.getElementById('dedicated-search-input');
         if (input) input.focus();
@@ -4656,7 +4758,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (heroBrowseCta) {
     heroBrowseCta.addEventListener('click', (e) => {
       e.preventDefault();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
@@ -4714,7 +4816,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mobBrowse.addEventListener('click', (e) => {
       e.preventDefault();
       closeMobileNav();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
@@ -4722,7 +4824,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mobSearch.addEventListener('click', (e) => {
       e.preventDefault();
       closeMobileNav();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 
@@ -4730,7 +4832,7 @@ document.addEventListener('DOMContentLoaded', () => {
     mobExplore.addEventListener('click', (e) => {
       e.preventDefault();
       closeMobileNav();
-      switchView('browse');
+      navigateToBrowse({ genre: 'all', query: '' });
     });
   }
 

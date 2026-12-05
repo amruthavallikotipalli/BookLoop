@@ -296,30 +296,6 @@
               <span>Browse Books</span>
               <span class="cta-arrow">→</span>
             </a>
-            <button class="btn-story-glass" id="hero-story-cta" type="button">
-              <span class="play-disc" style="background: transparent; border: none; box-shadow: none;">
-                <img src="assets/stickers/electric-guitar.png" alt="" class="sticker-icon hero-guitar-sticker" />
-              </span>
-              <span>Watch Story</span>
-            </button>
-          </div>
-
-          <!-- Reader Avatars & Handwritten Annotation -->
-          <div class="hero-social-row">
-            <div class="reader-avatar-stack">
-              <span class="avatar-face av-pink">👩</span>
-              <span class="avatar-face av-lime">👨</span>
-              <span class="avatar-face av-lavender">🧑</span>
-            </div>
-            <div class="social-text-block">
-              <strong>Join 42,000+ readers across India</strong>
-              <span>saving money on textbooks &amp; novels.</span>
-            </div>
-            <!-- Handwritten Note with Arrow in Caveat -->
-            <div class="hero-handwritten-note">
-              <span class="note-arrow">⤴</span>
-              <span>more books, less scrolling :)</span>
-            </div>
           </div>
         </div>
 
@@ -335,11 +311,8 @@
                   <stop offset="45%" stop-color="#ff1493"/>
                   <stop offset="100%" stop-color="#c00060"/>
                 </linearGradient>
-                <filter id="slimeGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="rgba(255, 20, 147, 0.45)"/>
-                </filter>
               </defs>
-              <path filter="url(#slimeGlow)" fill="url(#slimeGrad)" d="M70,50 C120,10 220,15 270,60 C320,110 310,210 260,260 C210,310 110,320 60,270 C10,220 20,90 70,50 Z"/>
+              <path fill="url(#slimeGrad)" d="M70,50 C120,10 220,15 270,60 C320,110 310,210 260,260 C210,310 110,320 60,270 C10,220 20,90 70,50 Z"/>
               <!-- Specular slime highlights -->
               <path d="M100,55 C140,25 210,30 240,65 C220,50 160,40 115,65 Z" fill="rgba(255,255,255,0.7)"/>
               <ellipse cx="265" cy="180" rx="14" ry="24" transform="rotate(25 265 180)" fill="rgba(255,255,255,0.5)"/>
@@ -462,11 +435,8 @@
                   <stop offset="0%" stop-color="#334155"/>
                   <stop offset="100%" stop-color="#020617"/>
                 </linearGradient>
-                <filter id="cursor3dGlow" x="-30%" y="-30%" width="160%" height="160%">
-                  <feDropShadow dx="2" dy="14" stdDeviation="12" flood-color="rgba(15,23,42,0.45)"/>
-                </filter>
               </defs>
-              <g filter="url(#cursor3dGlow)">
+              <g>
                 <!-- Extruded 3D Shadow Edge -->
                 <polygon points="5,5 5,46 16,36 27,55 35,51 24,32 37,32" fill="url(#cursorDarkEdge)"/>
                 <!-- Shiny Chrome Face -->
@@ -658,17 +628,17 @@
     </div>
 
     <!-- =========================================================================
-         3. BROWSE BY GENRE (8 Categories)
+         3. BROWSE BY GENRE (All 14 Catalogue Categories)
          ========================================================================= -->
     <section class="section-browse-genres" id="browse-genres">
       <div class="section-header-row">
         <div>
           <span class="section-eyebrow">Genres</span>
           <h2 class="section-title">Find Your Next Favourite</h2>
-          <p class="section-desc">Explore thousands of cataloged stories across every genre.</p>
+          <p class="section-desc">Explore cataloged stories across every BookLoop genre.</p>
         </div>
         <div class="genre-aisles-counter">
-          <span>8 categories</span>
+          <span id="genre-aisles-count-label">14 categories</span>
           <div class="genre-carousel-nav">
             <button aria-label="Previous genre" class="btn-carousel-circle" id="genre-prev" type="button">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
@@ -680,94 +650,187 @@
         </div>
       </div>
 
-      <!-- 8 Genre Cards Grid with 3D Mini Spines -->
+      <!-- Genre Cards Grid -->
       <div class="genres-grid">
         
         <!-- Card 1: Romance -->
-        <div class="genre-card" data-genre="fiction">
+        <div class="genre-card" data-genre="romance">
           <div class="genre-card-icon">
             <img src="assets/stickers/heart.png" alt="Romance" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
             <h3>Romance</h3>
-            <p class="genre-card-count">3,420 titles</p>
+            <p class="genre-card-count">19 titles</p>
           </div>
         </div>
 
         <!-- Card 2: Mystery & Thriller -->
         <div class="genre-card" data-genre="mystery">
           <div class="genre-card-icon">
-            <img src="assets/stickers/search.png" alt="Mystery & Thriller" class="genre-sticker-img" />
+            <img src="assets/stickers/search.png" alt="Mystery" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
-            <h3>Mystery &amp; Thriller</h3>
-            <p class="genre-card-count">2,890 titles</p>
+            <h3>Mystery</h3>
+            <p class="genre-card-count">11 titles</p>
           </div>
         </div>
 
         <!-- Card 3: Fantasy -->
-        <div class="genre-card" data-genre="fiction">
+        <div class="genre-card" data-genre="fantasy">
           <div class="genre-card-icon">
             <img src="assets/stickers/fantasy-grimoire.png" alt="Fantasy" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
             <h3>Fantasy</h3>
-            <p class="genre-card-count">4,120 titles</p>
+            <p class="genre-card-count">19 titles</p>
           </div>
         </div>
 
         <!-- Card 4: Horror -->
-        <div class="genre-card" data-genre="mystery">
+        <div class="genre-card" data-genre="horror">
           <div class="genre-card-icon">
             <img src="assets/stickers/horror-skull.png" alt="Horror" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
             <h3>Horror</h3>
-            <p class="genre-card-count">1,340 titles</p>
+            <p class="genre-card-count">14 titles</p>
           </div>
         </div>
 
-        <!-- Card 5: Science Fiction -->
-        <div class="genre-card" data-genre="sci-fi">
-          <div class="genre-card-icon">
-            <img src="assets/stickers/user.png" alt="Science Fiction" class="genre-sticker-img" />
+        <!-- Card 5: Manga (Energetic Manga / Anime Identity) -->
+        <div class="genre-card genre-card-manga" data-genre="manga">
+          <div class="genre-card-bg" aria-hidden="true">
+            <img src="https://is1-ssl.mzstatic.com/image/thumb/Publication126/v4/cc/4f/8f/cc4f8fd4-ec15-72e3-d685-d3648c10b5f2/9781421585956.jpg/600x600bb.jpg" alt="" class="genre-bg-cover genre-bg-cover-primary" loading="eager" decoding="async" onerror="this.style.display='none'" />
+            <img src="https://covers.openlibrary.org/b/isbn/9781974709939-L.jpg" alt="" class="genre-bg-cover genre-bg-cover-secondary" loading="eager" decoding="async" onerror="this.style.display='none'" />
+            <span class="manga-speed-burst"></span>
+            <span class="genre-y2k-tag">JP · MANGA</span>
+          </div>
+          <div class="genre-card-icon genre-icon-manga">
+            <svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true">
+              <polygon points="18,2 22,12 33,9 26,18 34,25 23,25 22,35 15,26 5,30 9,20 2,13 13,13" fill="#ff2a85" stroke="#0f172a" stroke-width="2" stroke-linejoin="round"/>
+              <polygon points="18,8 20.5,14 27,13 22.5,18 27,23 20.5,22 18,28 15.5,22 9,23 13.5,18 9,13 15.5,14" fill="#ccff00"/>
+            </svg>
           </div>
           <div class="genre-card-text">
-            <h3>Science Fiction</h3>
-            <p class="genre-card-count">2,650 titles</p>
+            <h3>Manga</h3>
+            <p class="genre-card-count">83 titles</p>
           </div>
         </div>
 
-        <!-- Card 6: Adventure -->
-        <div class="genre-card" data-genre="fiction">
+        <!-- Card 6: Comics (Bold Comic Panel & Halftone Identity) -->
+        <div class="genre-card genre-card-comics" data-genre="comics">
+          <div class="genre-card-bg" aria-hidden="true">
+            <img src="https://is1-ssl.mzstatic.com/image/thumb/Publication118/v4/29/1f/9e/291f9e03-c595-b3a1-2c6a-8ce58aafd4a3/00MA7_9780785171171_ULTSMPRV1-2.jpg/600x600bb.jpg" alt="" class="genre-bg-cover genre-bg-cover-primary" loading="eager" decoding="async" onerror="this.style.display='none'" />
+            <img src="https://is1-ssl.mzstatic.com/image/thumb/Publication118/v4/f4/93/f4/f493f4bd-b517-1e7e-a47b-ce1211f950fd/9781302480042_frontcover.jpg/600x600bb.jpg" alt="" class="genre-bg-cover genre-bg-cover-secondary" loading="eager" decoding="async" onerror="this.style.display='none'" />
+            <span class="comics-halftone-overlay"></span>
+            <span class="genre-y2k-tag comics-tag">POW! · #01</span>
+          </div>
+          <div class="genre-card-icon genre-icon-comics">
+            <svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true">
+              <path d="M19 3L8 20h9l-2 13 13-18h-9l0-12z" fill="#ccff00" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="genre-card-text">
+            <h3>Comics</h3>
+            <p class="genre-card-count">50 titles</p>
+          </div>
+        </div>
+
+        <!-- Card 7: Science Fiction -->
+        <div class="genre-card" data-genre="sci-fi">
+          <div class="genre-card-icon">
+            <img src="assets/stickers/user.png" alt="Sci-Fi" class="genre-sticker-img" />
+          </div>
+          <div class="genre-card-text">
+            <h3>Sci-Fi</h3>
+            <p class="genre-card-count">19 titles</p>
+          </div>
+        </div>
+
+        <!-- Card 8: Adventure -->
+        <div class="genre-card" data-genre="adventure">
           <div class="genre-card-icon">
             <img src="assets/stickers/adventure-compass.png" alt="Adventure" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
             <h3>Adventure</h3>
-            <p class="genre-card-count">1,980 titles</p>
+            <p class="genre-card-count">23 titles</p>
           </div>
         </div>
 
-        <!-- Card 7: Fiction -->
+        <!-- Card 9: Fiction -->
         <div class="genre-card" data-genre="fiction">
           <div class="genre-card-icon">
             <img src="assets/stickers/books.png" alt="Fiction" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
             <h3>Fiction</h3>
-            <p class="genre-card-count">5,630 titles</p>
+            <p class="genre-card-count">42 titles</p>
           </div>
         </div>
 
-        <!-- Card 8: Educational -->
+        <!-- Card 10: Non-Fiction -->
         <div class="genre-card" data-genre="non-fiction">
           <div class="genre-card-icon">
-            <img src="assets/stickers/gear.png" alt="Educational" class="genre-sticker-img" />
+            <img src="assets/stickers/gear.png" alt="Non-Fiction" class="genre-sticker-img" />
           </div>
           <div class="genre-card-text">
-            <h3>Educational</h3>
-            <p class="genre-card-count">3,110 titles</p>
+            <h3>Non-Fiction</h3>
+            <p class="genre-card-count">13 titles</p>
+          </div>
+        </div>
+
+        <!-- Card 11: Thriller -->
+        <div class="genre-card" data-genre="thriller">
+          <div class="genre-card-icon">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#ff2a85" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+          </div>
+          <div class="genre-card-text">
+            <h3>Thriller</h3>
+            <p class="genre-card-count">10 titles</p>
+          </div>
+        </div>
+
+        <!-- Card 12: Young Adult -->
+        <div class="genre-card" data-genre="young-adult">
+          <div class="genre-card-icon">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+            </svg>
+          </div>
+          <div class="genre-card-text">
+            <h3>Young Adult</h3>
+            <p class="genre-card-count">5 titles</p>
+          </div>
+        </div>
+
+        <!-- Card 13: Self-Help -->
+        <div class="genre-card" data-genre="self-help">
+          <div class="genre-card-icon">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#059669" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20V10"></path>
+              <path d="M18 20V4"></path>
+              <path d="M6 20v-4"></path>
+            </svg>
+          </div>
+          <div class="genre-card-text">
+            <h3>Self-Help</h3>
+            <p class="genre-card-count">6 titles</p>
+          </div>
+        </div>
+
+        <!-- Card 14: Classics -->
+        <div class="genre-card" data-genre="classics">
+          <div class="genre-card-icon">
+            <img src="assets/stickers/bookmark.png" alt="Classics" class="genre-sticker-img" />
+          </div>
+          <div class="genre-card-text">
+            <h3>Classics</h3>
+            <p class="genre-card-count">15 titles</p>
           </div>
         </div>
 

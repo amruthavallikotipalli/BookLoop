@@ -56,6 +56,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // --- 2. DATA: FULL CATALOGUE (SINGLE SOURCE OF TRUTH: books.js) ---
   const books = (typeof window !== 'undefined' && window.BOOKS) ? [...window.BOOKS] : [];
+  const bookByIdMap = new Map();
+  let genreBooksCache = new Map();
+  let genreTileCountsCacheKey = '';
+  let lastRenderedBrowseKey = '';
+  let lastSyncedChipSlug = null;
+
+  function rebuildBookIndex() {
+    bookByIdMap.clear();
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i];
+      if (b && b.id) bookByIdMap.set(String(b.id), b);
+    }
+  }
+
+  function getBookById(bookId) {
+    if (!bookId) return null;
+    const key = String(bookId);
+    return bookByIdMap.get(key) || books.find(b => String(b.id) === key) || null;
+  }
+
+  function invalidateCatalogueCaches() {
+    rebuildBookIndex();
+    genreBooksCache.clear();
+    genreTileCountsCacheKey = '';
+    lastRenderedBrowseKey = '';
+  }
 
   // Helper to load persistent user listings
   function getUserListings() {
@@ -65,6 +91,31 @@ document.addEventListener('DOMContentLoaded', () => {
       return [];
     }
   }
+
+  const STORAGE_SB_LISTINGS_CACHE = 'bookloop_supabase_listings_v1';
+  let lastSupabaseSignature = '';
+
+  function computeListingsSignature(list) {
+    if (!Array.isArray(list) || !list.length) return 'empty';
+    return list.map(r => `${r.id || ''}:${r.created_at || r.timestamp || ''}:${r.title || ''}`).join('|');
+  }
+
+  // Hydrate cached Supabase listings immediately (stale-while-revalidate)
+  try {
+    const rawCache = localStorage.getItem(STORAGE_SB_LISTINGS_CACHE);
+    if (rawCache) {
+      const parsedCache = JSON.parse(rawCache);
+      if (parsedCache && Array.isArray(parsedCache.rows)) {
+        lastSupabaseSignature = computeListingsSignature(parsedCache.rows);
+        parsedCache.rows.forEach(row => {
+          const formatted = formatDbListing(row);
+          const existingIdx = books.findIndex(b => b.id === formatted.id || (b.dbId && b.dbId === row.id));
+          if (existingIdx !== -1) books[existingIdx] = formatted;
+          else books.push(formatted);
+        });
+      }
+    }
+  } catch (e) {}
 
   // Map database row from user_listings to BookLoop format
   function formatDbListing(row) {
@@ -104,7 +155,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
   }
 
-  // Fetch all user listings from Supabase
+  // Fetch all user listings from Supabase (non-blocking stale-while-revalidate)
   async function fetchSupabaseListings() {
     const client = window.supabaseClient;
     if (!client) return;
@@ -120,20 +171,32 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
-      if (Array.isArray(data) && data.length > 0) {
-        data.forEach(row => {
-          const formatted = formatDbListing(row);
-          const existingIdx = books.findIndex(b => b.id === formatted.id || (b.dbId && b.dbId === row.id));
-          if (existingIdx !== -1) {
-            books[existingIdx] = formatted;
-          } else {
-            books.push(formatted);
+      if (Array.isArray(data)) {
+        const nextSig = computeListingsSignature(data);
+        try {
+          localStorage.setItem(STORAGE_SB_LISTINGS_CACHE, JSON.stringify({ ts: Date.now(), rows: data }));
+        } catch (e) {}
+
+        // Avoid expensive shelf/UI teardown if remote listings did not change
+        if (nextSig === lastSupabaseSignature) return;
+        lastSupabaseSignature = nextSig;
+
+        if (data.length > 0) {
+          data.forEach(row => {
+            const formatted = formatDbListing(row);
+            const existingIdx = books.findIndex(b => b.id === formatted.id || (b.dbId && b.dbId === row.id));
+            if (existingIdx !== -1) {
+              books[existingIdx] = formatted;
+            } else {
+              books.push(formatted);
+            }
+          });
+          invalidateCatalogueCaches();
+          if (typeof buildShelf === 'function') buildShelf(books);
+          if (typeof updateGenreTileCounts === 'function') updateGenreTileCounts();
+          if (document.body.getAttribute('data-view') === 'browse') {
+            renderBrowseBooks();
           }
-        });
-        if (typeof buildShelf === 'function') buildShelf(books);
-        if (typeof updateGenreTileCounts === 'function') updateGenreTileCounts();
-        if (document.body.getAttribute('data-view') === 'browse') {
-          renderBrowseBooks();
         }
       }
     } catch (err) {
@@ -150,8 +213,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+  invalidateCatalogueCaches();
 
-  // Kick off Supabase listings fetch
+  // Kick off background Supabase listings sync (non-blocking)
   fetchSupabaseListings();
 
   // --- 3. DOM REFERENCES ---
@@ -757,6 +821,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!book) return;
     currentSheetBook = book;
 
+    // Read active cover geometry BEFORE mutating sheet DOM (prevents forced synchronous layout)
+    const activeTape = tapeObjects.find(t => t.v === Math.round(s));
+    const activeCover = activeTape ? activeTape.cvFace : document.querySelector('.face.cv');
+    const rect = activeCover ? activeCover.getBoundingClientRect() : { left: window.innerWidth * 0.4, top: window.innerHeight * 0.3, width: 220, height: 320, right: window.innerWidth * 0.4 + 220, bottom: window.innerHeight * 0.3 + 320 };
+
     if (window.iridescenceController && typeof window.iridescenceController.pause === 'function') {
       window.iridescenceController.pause();
     }
@@ -786,7 +855,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sheetCoverCard.innerHTML = `
       ${hasRealCover ? `
         <div class="reflective-book-wrapper">
-          <img src="${encodeURI(book.cover)}" alt="${escapeHtml(book.title)} cover" class="sheet-real-cover reflective-book-cover-img" onerror="this.parentElement.style.display='none'; this.parentElement.nextElementSibling.style.display='flex';" />
+          <img src="${encodeURI(book.cover)}" alt="${escapeHtml(book.title)} cover" class="sheet-real-cover reflective-book-cover-img" decoding="async" onerror="this.parentElement.style.display='none'; this.parentElement.nextElementSibling.style.display='flex';" />
           <div class="reflective-lighting-surface" aria-hidden="true">
             <div class="reflective-spine-crease"></div>
             <div class="reflective-glare-layer"></div>
@@ -822,11 +891,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.reflectiveCoverController) {
       window.reflectiveCoverController.attach(sheetCoverCard, book);
     }
-
-    // Measure screen rect of active cover face
-    const activeTape = tapeObjects.find(t => t.v === Math.round(s));
-    const activeCover = activeTape ? activeTape.cvFace : document.querySelector('.face.cv');
-    const rect = activeCover ? activeCover.getBoundingClientRect() : { left: window.innerWidth * 0.4, top: window.innerHeight * 0.3, width: 220, height: 320 };
 
     detailSheet.style.visibility = 'visible';
     detailSheet.setAttribute('aria-hidden', 'false');
@@ -955,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
     window.closeBookDetail = closeDetail;
   window.openBookDetailById = function(bookId) {
-    const targetBook = books.find(b => b.id === bookId || b.id === String(bookId));
+    const targetBook = getBookById(bookId);
     if (targetBook) {
       openDetail(false, targetBook);
     }
@@ -1633,57 +1697,38 @@ document.addEventListener('DOMContentLoaded', () => {
     updateWishlistUI();
   }
 
-  function updateWishlistUI() {
-    const list = getWishlist();
-    const count = list.length;
+  let wishlistDrawerDirty = true;
+  let wishlistContainerDelegated = false;
 
-    // Header badge
-    const headerWishlistBadge = document.getElementById('wishlist-badge');
-    if (headerWishlistBadge) {
-      headerWishlistBadge.textContent = count;
-      headerWishlistBadge.style.display = count > 0 ? 'flex' : 'none';
-    }
-
-    // Mobile drawer count
-    const mobileWishlistCount = document.getElementById('mobile-wishlist-count');
-    if (mobileWishlistCount) {
-      mobileWishlistCount.textContent = count;
-    }
-
-    // Drawer count chip
-    const drawerCountChip = document.getElementById('wishlist-drawer-count');
-    if (drawerCountChip) {
-      drawerCountChip.textContent = `${count} ${count === 1 ? 'saved' : 'saved'}`;
-    }
-
-    // Drawer footer visibility
-    const wishlistFooter = document.getElementById('wishlist-footer');
-    if (wishlistFooter) {
-      wishlistFooter.style.display = count > 0 ? 'flex' : 'none';
-    }
-
-    // Sync card heart icons in DOM
-    document.querySelectorAll('.book-card').forEach(card => {
-      const bookId = card.getAttribute('data-book-id');
-      const heartBtn = card.querySelector('.card-wishlist-btn');
-      const heartSvgPath = heartBtn ? heartBtn.querySelector('svg path') : null;
-      if (heartBtn && bookId) {
-        const isSaved = list.includes(bookId);
-        if (isSaved) {
-          heartBtn.classList.add('active');
-          if (heartSvgPath) heartSvgPath.setAttribute('fill', 'currentColor');
-        } else {
-          heartBtn.classList.remove('active');
-          if (heartSvgPath) heartSvgPath.setAttribute('fill', 'none');
-        }
-      }
-    });
-
-    // Render Wishlist Drawer Items
+  function renderWishlistDrawerBody() {
     const container = document.getElementById('wishlist-items-container');
     if (!container) return;
 
-    if (count === 0) {
+    if (!wishlistContainerDelegated) {
+      wishlistContainerDelegated = true;
+      container.addEventListener('click', (e) => {
+        const remBtn = e.target.closest('[data-remove-wishlist]');
+        if (remBtn) {
+          e.stopPropagation();
+          removeFromWishlist(remBtn.getAttribute('data-remove-wishlist'));
+          return;
+        }
+        const buyBtn = e.target.closest('[data-wishlist-buy]');
+        if (buyBtn) {
+          e.stopPropagation();
+          addToCart(buyBtn.getAttribute('data-wishlist-buy'), 'buy');
+          return;
+        }
+        const rentBtn = e.target.closest('[data-wishlist-rent]');
+        if (rentBtn) {
+          e.stopPropagation();
+          addToCart(rentBtn.getAttribute('data-wishlist-rent'), 'rent', 1);
+        }
+      });
+    }
+
+    const list = getWishlist();
+    if (list.length === 0) {
       container.innerHTML = `
         <div class="drawer-empty-state">
           <div class="drawer-empty-icon">
@@ -1693,10 +1738,11 @@ document.addEventListener('DOMContentLoaded', () => {
           <p class="drawer-empty-desc">Tap the heart on any book to save it for later.</p>
         </div>
       `;
+      wishlistDrawerDirty = false;
       return;
     }
 
-    const savedBooks = list.map(id => books.find(b => b.id === id)).filter(Boolean);
+    const savedBooks = list.map(id => getBookById(id)).filter(Boolean);
     container.innerHTML = savedBooks.map(book => {
       const thumb = book.cover && book.cover.trim() !== '' ? encodeURI(book.cover) : 'assets/covers/midnight-library.jpg';
       return `
@@ -1725,31 +1771,62 @@ document.addEventListener('DOMContentLoaded', () => {
       </div>
     `;
     }).join('');
+    wishlistDrawerDirty = false;
+  }
 
-    // Attach listeners for wishlist item actions
-    container.querySelectorAll('[data-remove-wishlist]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-remove-wishlist');
-        removeFromWishlist(id);
-      });
-    });
+  function updateWishlistUI() {
+    const list = getWishlist();
+    const count = list.length;
 
-    container.querySelectorAll('[data-wishlist-buy]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-wishlist-buy');
-        addToCart(id, 'buy');
-      });
-    });
+    // Header badge
+    const headerWishlistBadge = document.getElementById('wishlist-badge');
+    if (headerWishlistBadge) {
+      headerWishlistBadge.textContent = count;
+      headerWishlistBadge.style.display = count > 0 ? 'flex' : 'none';
+    }
 
-    container.querySelectorAll('[data-wishlist-rent]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-wishlist-rent');
-        addToCart(id, 'rent', 1);
-      });
-    });
+    // Mobile drawer count
+    const mobileWishlistCount = document.getElementById('mobile-wishlist-count');
+    if (mobileWishlistCount) {
+      mobileWishlistCount.textContent = count;
+    }
+
+    // Drawer count chip
+    const drawerCountChip = document.getElementById('wishlist-drawer-count');
+    if (drawerCountChip) {
+      drawerCountChip.textContent = `${count} saved`;
+    }
+
+    // Drawer footer visibility
+    const wishlistFooter = document.getElementById('wishlist-footer');
+    if (wishlistFooter) {
+      wishlistFooter.style.display = count > 0 ? 'flex' : 'none';
+    }
+
+    // Sync visible card heart icons only when Browse grid is displayed
+    if (currentView === 'browse') {
+      const browseGridEl = document.getElementById('browse-books-grid');
+      if (browseGridEl && browseGridEl.style.display !== 'none' && browseGridEl.children.length > 0) {
+        const listSet = new Set(list);
+        browseGridEl.querySelectorAll('.book-card').forEach(card => {
+          const bookId = card.getAttribute('data-book-id');
+          const heartBtn = card.querySelector('.card-wishlist-btn');
+          const heartSvgPath = heartBtn ? heartBtn.querySelector('svg path') : null;
+          if (heartBtn && bookId) {
+            const isSaved = listSet.has(bookId);
+            heartBtn.classList.toggle('active', isSaved);
+            if (heartSvgPath) heartSvgPath.setAttribute('fill', isSaved ? 'currentColor' : 'none');
+          }
+        });
+      }
+    }
+
+    const wd = document.getElementById('wishlist-drawer');
+    if (wd && wd.classList.contains('open')) {
+      renderWishlistDrawerBody();
+    } else {
+      wishlistDrawerDirty = true;
+    }
   }
 
   // --- 13. CART MANAGEMENT (localStorage only) ---
@@ -1834,27 +1911,42 @@ document.addEventListener('DOMContentLoaded', () => {
     updateCartUI();
   }
 
-  function updateCartUI() {
-    const cart = getCart();
-    const totalCount = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
+  let cartDrawerDirty = true;
+  let cartContainerDelegated = false;
 
-    // Header Cart Badge
-    const headerCartBadge = document.getElementById('cart-badge');
-    if (headerCartBadge) {
-      headerCartBadge.textContent = totalCount;
-      headerCartBadge.style.display = totalCount > 0 ? 'flex' : 'none';
-    }
-
-    // Drawer count chip
-    const cartDrawerCount = document.getElementById('cart-drawer-count');
-    if (cartDrawerCount) {
-      cartDrawerCount.textContent = `${totalCount} ${totalCount === 1 ? 'item' : 'items'}`;
-    }
-
-    // Drawer footer visibility & checkout button
+  function renderCartDrawerBody(cart = getCart()) {
     const cartFooter = document.getElementById('cart-footer');
     const container = document.getElementById('cart-items-container');
     if (!container) return;
+
+    if (!cartContainerDelegated) {
+      cartContainerDelegated = true;
+      container.addEventListener('change', (e) => {
+        const sel = e.target.closest('.rental-weeks-select');
+        if (sel) {
+          updateCartItemWeeks(sel.getAttribute('data-cart-id'), sel.value);
+        }
+      });
+      container.addEventListener('click', (e) => {
+        const minusBtn = e.target.closest('.cart-qty-minus');
+        if (minusBtn) {
+          e.stopPropagation();
+          updateCartItemQty(minusBtn.getAttribute('data-cart-id'), -1);
+          return;
+        }
+        const plusBtn = e.target.closest('.cart-qty-plus');
+        if (plusBtn) {
+          e.stopPropagation();
+          updateCartItemQty(plusBtn.getAttribute('data-cart-id'), 1);
+          return;
+        }
+        const remBtn = e.target.closest('[data-remove-cart]');
+        if (remBtn) {
+          e.stopPropagation();
+          removeFromCart(remBtn.getAttribute('data-remove-cart'));
+        }
+      });
+    }
 
     if (cart.length === 0) {
       container.innerHTML = `
@@ -1871,15 +1963,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const totalEl = document.getElementById('cart-total-val');
       if (subtotalEl) subtotalEl.textContent = '₹0';
       if (totalEl) totalEl.textContent = '₹0';
+      cartDrawerDirty = false;
       return;
     }
 
     if (cartFooter) cartFooter.style.display = 'flex';
-
     let grandTotal = 0;
 
     container.innerHTML = cart.map(item => {
-      const book = books.find(b => b.id === item.bookId) || {
+      const book = getBookById(item.bookId) || {
         id: item.bookId,
         title: 'Book Volume',
         author: 'Author',
@@ -1909,14 +2001,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
       return `
         <div class="drawer-item-card" data-cart-id="${item.id}">
-          <img src="${book.cover}" alt="${book.title}" class="drawer-item-thumb" loading="lazy" decoding="async" onerror="this.src='assets/covers/midnight-library.jpg';" />
+          <img src="${encodeURI(book.cover || 'assets/covers/midnight-library.jpg')}" alt="${escapeHtml(book.title)}" class="drawer-item-thumb" loading="lazy" decoding="async" onerror="this.src='assets/covers/midnight-library.jpg';" />
           <div class="drawer-item-info">
             <div class="drawer-item-top">
-              <h4 class="drawer-item-title">${book.title}</h4>
-              <span class="drawer-item-author">By ${book.author}</span>
+              <h4 class="drawer-item-title">${escapeHtml(book.title)}</h4>
+              <span class="drawer-item-author">By ${escapeHtml(book.author)}</span>
               <div class="drawer-badge-row">
                 <span class="cart-type-pill ${item.type}">${isRent ? 'RENTAL' : 'PURCHASE'}</span>
-                <span class="drawer-condition-pill">${book.condition}</span>
+                <span class="drawer-condition-pill">${escapeHtml(book.condition || 'GOOD')}</span>
               </div>
             </div>
 
@@ -1955,43 +2047,36 @@ document.addEventListener('DOMContentLoaded', () => {
       `;
     }).join('');
 
-    // Update totals
     const subtotalEl = document.getElementById('cart-subtotal-val');
     const totalEl = document.getElementById('cart-total-val');
     if (subtotalEl) subtotalEl.textContent = `₹${grandTotal}`;
     if (totalEl) totalEl.textContent = `₹${grandTotal}`;
+    cartDrawerDirty = false;
+  }
 
-    // Attach listeners for cart actions
-    container.querySelectorAll('.rental-weeks-select').forEach(select => {
-      select.addEventListener('change', (e) => {
-        const id = select.getAttribute('data-cart-id');
-        updateCartItemWeeks(id, e.target.value);
-      });
-    });
+  function updateCartUI() {
+    const cart = getCart();
+    const totalCount = cart.reduce((sum, item) => sum + (item.quantity || 1), 0);
 
-    container.querySelectorAll('.cart-qty-minus').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-cart-id');
-        updateCartItemQty(id, -1);
-      });
-    });
+    // Header Cart Badge
+    const headerCartBadge = document.getElementById('cart-badge');
+    if (headerCartBadge) {
+      headerCartBadge.textContent = totalCount;
+      headerCartBadge.style.display = totalCount > 0 ? 'flex' : 'none';
+    }
 
-    container.querySelectorAll('.cart-qty-plus').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-cart-id');
-        updateCartItemQty(id, 1);
-      });
-    });
+    // Drawer count chip
+    const cartDrawerCount = document.getElementById('cart-drawer-count');
+    if (cartDrawerCount) {
+      cartDrawerCount.textContent = `${totalCount} ${totalCount === 1 ? 'item' : 'items'}`;
+    }
 
-    container.querySelectorAll('[data-remove-cart]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-remove-cart');
-        removeFromCart(id);
-      });
-    });
+    const cd = document.getElementById('cart-drawer');
+    if (cd && cd.classList.contains('open')) {
+      renderCartDrawerBody(cart);
+    } else {
+      cartDrawerDirty = true;
+    }
   }
 
   // --- 14. DRAWERS & MODAL OPEN/CLOSE SYSTEM ---
@@ -2009,7 +2094,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function openWishlistDrawer() {
     closeCartDrawer();
     closeCheckoutModal();
-    updateWishlistUI();
+    if (wishlistDrawerDirty) {
+      renderWishlistDrawerBody();
+    }
     document.body.classList.add('drawer-open');
     if (customCursor) customCursor.classList.add('hidden-cursor');
     if (wishlistDrawer && wishlistBackdrop) {
@@ -2032,7 +2119,9 @@ document.addEventListener('DOMContentLoaded', () => {
   function openCartDrawer() {
     closeWishlistDrawer();
     closeCheckoutModal();
-    updateCartUI();
+    if (cartDrawerDirty) {
+      renderCartDrawerBody();
+    }
     document.body.classList.add('drawer-open');
     if (customCursor) customCursor.classList.add('hidden-cursor');
     if (cartDrawer && cartBackdrop) {
@@ -2525,15 +2614,37 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function updateGenreTileCounts() {
+    const cacheKey = `${books.length}:${lastSupabaseSignature}`;
+    if (genreTileCountsCacheKey === cacheKey) return;
+    genreTileCountsCacheKey = cacheKey;
+
+    const counts = Object.create(null);
+    for (let i = 0; i < books.length; i++) {
+      const b = books[i];
+      const seenForBook = new Set();
+      const primary = normalizeGenreSlug(b.genre);
+      if (primary && primary !== 'all') seenForBook.add(primary);
+      if (Array.isArray(b.genres)) {
+        for (let k = 0; k < b.genres.length; k++) {
+          const g = normalizeGenreSlug(b.genres[k]);
+          if (g && g !== 'all') seenForBook.add(g);
+        }
+      }
+      seenForBook.forEach(g => {
+        counts[g] = (counts[g] || 0) + 1;
+      });
+    }
+
     const cards = document.querySelectorAll('#browse-genres .genre-card');
     cards.forEach(card => {
       const rawGenre = card.getAttribute('data-genre');
       if (!rawGenre) return;
       const slug = normalizeGenreSlug(rawGenre);
-      const count = books.filter(b => bookMatchesGenre(b, slug)).length;
+      const count = counts[slug] || 0;
       const countEl = card.querySelector('.genre-card-count');
-      if (countEl) {
-        countEl.textContent = `${count} ${count === 1 ? 'title' : 'titles'}`;
+      const nextText = `${count} ${count === 1 ? 'title' : 'titles'}`;
+      if (countEl && countEl.textContent !== nextText) {
+        countEl.textContent = nextText;
       }
     });
     const counterLabel = document.getElementById('genre-aisles-count-label');
@@ -2988,6 +3099,8 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
           books.unshift(newListing);
         }
+        invalidateCatalogueCaches();
+        updateGenreTileCounts();
 
         // Refresh featured grid
         renderFeaturedGrid();
@@ -3073,6 +3186,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // 1. Remove from in-memory books
     if (bookIndex !== -1) {
       books.splice(bookIndex, 1);
+      invalidateCatalogueCaches();
+      updateGenreTileCounts();
     }
 
     // 2. Remove from localStorage 'bookloop_user_listings'
@@ -3121,6 +3236,8 @@ document.addEventListener('DOMContentLoaded', () => {
         books.splice(i, 1);
       }
     }
+    invalidateCatalogueCaches();
+    updateGenreTileCounts();
 
     // 2. Clear localStorage user listings
     try {
@@ -4572,17 +4689,34 @@ document.addEventListener('DOMContentLoaded', () => {
     return { view, genre };
   }
 
+  let currentQuestionIndex = 0;
+  let blinkTimeoutId = null;
+  let bubbleTimeoutId = null;
+  let podCycleState = 'VISIBLE'; // 'VISIBLE' | 'HIDDEN'
+  let podCycleTimeRemaining = 60000;
+  let podCycleStartedAt = Date.now();
+  let isPodCycleRunning = false;
+
+  const browseChipNodes = Array.from(document.querySelectorAll('.browse-genre-chip, .search-genre-chip'));
+
   function syncBrowseChips(genreSlug = activeBrowseGenre) {
     const g = normalizeGenreSlug(genreSlug);
-    document.querySelectorAll('.browse-genre-chip, .search-genre-chip').forEach(c => {
+    if (lastSyncedChipSlug === g) return;
+    lastSyncedChipSlug = g;
+    for (let i = 0; i < browseChipNodes.length; i++) {
+      const c = browseChipNodes[i];
       const chipGenre = normalizeGenreSlug(c.getAttribute('data-genre') || 'all');
       c.classList.toggle('active', chipGenre === g);
-    });
+    }
   }
 
-  let switchScrollTimer1 = 0;
-  let switchScrollTimer2 = 0;
-  let switchScrollRaf = 0;
+  function getBooksForGenre(genreSlug) {
+    const g = normalizeGenreSlug(genreSlug || 'all');
+    if (genreBooksCache.has(g)) return genreBooksCache.get(g);
+    const list = (g === 'all') ? books : books.filter(b => bookMatchesGenre(b, g));
+    genreBooksCache.set(g, list);
+    return list;
+  }
 
   function switchView(viewName, updateHistory = true, explicitGenre = null) {
     // Normalise legacy 'search' and 'explore' views into unified 'browse'
@@ -4595,17 +4729,18 @@ document.addEventListener('DOMContentLoaded', () => {
       activeBrowseGenre = normalizeGenreSlug(activeBrowseGenre);
     }
 
+    const viewChanged = currentView !== viewName;
     currentView = viewName;
-    document.body.setAttribute('data-view', viewName);
+    if (viewChanged || document.body.getAttribute('data-view') !== viewName) {
+      document.body.setAttribute('data-view', viewName);
+    }
     setNavActive(viewName);
     stageRectDirty = true;
     wakeShelfLoop();
 
-    // Immediate scroll reset (cancelling any prior pending passes)
-    clearTimeout(switchScrollTimer1);
-    clearTimeout(switchScrollTimer2);
-    if (switchScrollRaf) cancelAnimationFrame(switchScrollRaf);
-    scrollToPageTop();
+    if (window.scrollY > 0) {
+      scrollToPageTop();
+    }
 
     if (updateHistory) {
       const nextHash = (viewName === 'browse') ? buildBrowseHash(activeBrowseGenre) : '#home';
@@ -4613,18 +4748,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (viewName === 'browse') {
+      if (typeof pausePodCycle === 'function') pausePodCycle();
       syncBrowseChips(activeBrowseGenre);
       renderBrowseBooks();
     } else {
       if (window.driftWallController) {
         window.driftWallController.pause();
       }
+      if (typeof resumePodCycle === 'function') resumePodCycle();
     }
-
-    // Secondary scroll-to-top passes to defeat asynchronous layout reflows
-    switchScrollRaf = requestAnimationFrame(scrollToPageTop);
-    switchScrollTimer1 = setTimeout(scrollToPageTop, 30);
-    switchScrollTimer2 = setTimeout(scrollToPageTop, 100);
   }
 
   function navigateToBrowse({ genre = 'all', query = undefined, updateHistory = true } = {}) {
@@ -4633,7 +4765,7 @@ document.addEventListener('DOMContentLoaded', () => {
       activeBrowseQuery = String(query || '').trim();
       const inputEl = document.getElementById('browse-search-input') || document.getElementById('dedicated-search-input');
       const clearEl = document.getElementById('browse-search-clear-btn') || document.getElementById('search-clear-btn');
-      if (inputEl) inputEl.value = activeBrowseQuery;
+      if (inputEl && inputEl.value !== activeBrowseQuery) inputEl.value = activeBrowseQuery;
       if (clearEl) clearEl.style.display = activeBrowseQuery ? 'inline-flex' : 'none';
     }
     syncBrowseChips(activeBrowseGenre);
@@ -4646,9 +4778,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const view = (e.state && e.state.view) ? e.state.view : parsed.view;
     const genre = (e.state && e.state.genre) ? e.state.genre : parsed.genre;
     switchView(view, false, genre);
-    scrollToPageTop();
-    requestAnimationFrame(scrollToPageTop);
-    setTimeout(scrollToPageTop, 50);
   });
 
   // Initial load: read hash
@@ -4710,7 +4839,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const card = e.target.closest('.book-card');
       if (card && !e.target.closest('button')) {
         const bookId = card.getAttribute('data-book-id');
-        const targetBook = books.find(b => b.id === bookId);
+        const targetBook = getBookById(bookId);
         if (targetBook) {
           openDetail(false, targetBook);
         }
@@ -4726,7 +4855,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ensureBrowseGridDelegation(grid);
 
-    const wishlist = getWishlist();
+    const wishlistSet = new Set(getWishlist());
     const q = activeBrowseQuery.toLowerCase().trim();
     const genre = normalizeGenreSlug(activeBrowseGenre || 'all');
     syncBrowseChips(genre);
@@ -4758,20 +4887,14 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    let results = books.filter(b => {
-      // 1. Genre filter
-      if (!bookMatchesGenre(b, genre)) return false;
-
-      // 2. Text search query within the genre
-      if (!q) return true;
-      return (
-        (b.title      || '').toLowerCase().includes(q) ||
-        (b.fullTitle  || '').toLowerCase().includes(q) ||
-        (b.author     || '').toLowerCase().includes(q) ||
-        (b.genre      || '').toLowerCase().includes(q) ||
-        (Array.isArray(b.genres) ? b.genres.join(' ') : '').toLowerCase().includes(q)
-      );
-    });
+    const genrePool = getBooksForGenre(genre);
+    const results = !q ? genrePool : genrePool.filter(b => (
+      (b.title      || '').toLowerCase().includes(q) ||
+      (b.fullTitle  || '').toLowerCase().includes(q) ||
+      (b.author     || '').toLowerCase().includes(q) ||
+      (b.genre      || '').toLowerCase().includes(q) ||
+      (Array.isArray(b.genres) ? b.genres.join(' ') : '').toLowerCase().includes(q)
+    ));
 
     // Update count feedback
     if (countText) {
@@ -4786,6 +4909,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (results.length === 0) {
+      lastRenderedBrowseKey = '';
       grid.innerHTML = '';
       if (emptyState) emptyState.style.display = 'flex';
       const emptyDesc = document.getElementById('browse-empty-desc') || document.getElementById('search-empty-desc');
@@ -4799,8 +4923,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (emptyState) emptyState.style.display = 'none';
 
-    grid.innerHTML = results.map(book => {
-      const isSaved = wishlist.includes(book.id);
+    const nextBrowseKey = `${genre}::${q}::${books.length}`;
+    if (lastRenderedBrowseKey === nextBrowseKey && grid.children.length === results.length) {
+      // Already rendered for this exact filter — only sync wishlist hearts cleanly
+      grid.querySelectorAll('.book-card').forEach(card => {
+        const id = card.getAttribute('data-book-id');
+        const btn = card.querySelector('.card-wishlist-btn');
+        if (!btn) return;
+        const saved = wishlistSet.has(id);
+        btn.classList.toggle('active', saved);
+        const path = btn.querySelector('svg path');
+        if (path) path.setAttribute('fill', saved ? 'currentColor' : 'none');
+      });
+      return;
+    }
+    lastRenderedBrowseKey = nextBrowseKey;
+
+    const htmlChunks = new Array(results.length);
+    for (let idx = 0; idx < results.length; idx++) {
+      const book = results[idx];
+      const isSaved = wishlistSet.has(book.id);
       const accent = book.accentColor || '#deb05c';
       const safeTitle = escapeHtml(book.title);
       const safeAuthor = escapeHtml(book.author);
@@ -4810,34 +4952,36 @@ document.addEventListener('DOMContentLoaded', () => {
       const safeEdition = escapeHtml(book.edition || 'Paperback Edition');
       const hasRealCover = !!(book.cover && book.cover.trim() !== '');
       const safeCover = hasRealCover ? encodeURI(book.cover) : '';
-      return `
+      const loadAttr = idx < 8 ? 'eager' : 'lazy';
+      const prioAttr = idx < 4 ? ' fetchpriority="high"' : '';
+
+      htmlChunks[idx] = `
         <div class="book-card" data-book-id="${book.id}">
           <div>
             <div class="book-card-cover ${book.coverClass || ''}">
               ${hasRealCover ? `
-                <img src="${safeCover}" alt="${safeTitle} cover" class="card-real-cover" loading="lazy" decoding="async" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+                <img src="${safeCover}" alt="${safeTitle} cover" class="card-real-cover" loading="${loadAttr}" decoding="async"${prioAttr} onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
                 <div class="card-fallback-cover" style="display: none;">
+                  <div class="cover-center-motif">
+                    <h4 class="cover-title" style="font-size: 17px;">${safeTitle}</h4>
+                    <p class="cover-author">${safeAuthor}</p>
+                  </div>
+                </div>
               ` : `
                 <div class="card-fallback-cover" style="display: flex;">
-              `}
-                <div class="cover-header-meta">
-                  <span class="cover-header-tag" style="color: ${accent};">BOOKLOOP</span>
-                  <span style="color: ${accent};">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-                  </span>
-                </div>
-                <div class="cover-center-motif">
-                  <div class="cover-icon-emblem" style="color: ${accent}; border-color: ${accent}66;">
-                    ${getBookSvg(book.motif || 'moon-stars', 22)}
+                  <div class="cover-header-meta">
+                    <span class="cover-header-tag" style="color: ${accent};">BOOKLOOP</span>
                   </div>
-                  <h4 class="cover-title" style="font-size: 17px;">${safeTitle}</h4>
-                  <p class="cover-author">${safeAuthor}</p>
+                  <div class="cover-center-motif">
+                    <h4 class="cover-title" style="font-size: 17px;">${safeTitle}</h4>
+                    <p class="cover-author">${safeAuthor}</p>
+                  </div>
+                  <div class="cover-footer-meta">
+                    <span class="cover-edition-tag">${safeEdition}</span>
+                    <span class="cover-price-badge">${safeBuyPrice}</span>
+                  </div>
                 </div>
-                <div class="cover-footer-meta">
-                  <span class="cover-edition-tag">${safeEdition}</span>
-                  <span class="cover-price-badge">${safeBuyPrice}</span>
-                </div>
-              </div>
+              `}
               <button aria-label="Add to wishlist" class="card-wishlist-btn ${isSaved ? 'active' : ''}" type="button">
                 <svg viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
               </button>
@@ -4857,7 +5001,8 @@ document.addEventListener('DOMContentLoaded', () => {
           </div>
         </div>
       `;
-    }).join('');
+    }
+    grid.innerHTML = htmlChunks.join('');
   }
 
   // Backward-compatibility aliases for existing calls throughout script
@@ -5224,13 +5369,8 @@ document.addEventListener('DOMContentLoaded', () => {
     "What's your next reading adventure?"
   ];
 
-  let currentQuestionIndex = 0;
-  let blinkTimeoutId = null;
-  let bubbleTimeoutId = null;
-  let podCycleState = 'VISIBLE'; // 'VISIBLE' | 'HIDDEN'
-  let podCycleTimeRemaining = 60000;
-  let podCycleStartedAt = Date.now();
-  let isPodCycleRunning = true;
+  // POD state initialized above so switchView / initViewFromHash never hits TDZ
+  isPodCycleRunning = true;
 
   // 1. Natural Blinking System
   function triggerPodBlink(onDone) {
@@ -5352,21 +5492,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Start POD when on Home view
+  // Start POD when on Home view (pause/resume handled cleanly inside switchView + visibilitychange)
   if (podFace && podBubble) {
-    showNextPodQuestion();
-    scheduleNextBlink();
-  }
-
-  // Pause when navigating away from Home view, resume when returning
-  window.addEventListener('popstate', () => {
-    const isHome = !document.body.getAttribute('data-view') || document.body.getAttribute('data-view') === 'home';
-    if (isHome && !document.hidden) {
-      resumePodCycle();
+    const initialHome = !document.body.getAttribute('data-view') || document.body.getAttribute('data-view') === 'home';
+    if (initialHome) {
+      showNextPodQuestion();
+      scheduleNextBlink();
     } else {
       pausePodCycle();
     }
-  });
+  }
 
   // Expose test helpers for debugging / testing
   window.podCompanion = {

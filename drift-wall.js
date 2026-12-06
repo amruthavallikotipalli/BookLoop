@@ -32,8 +32,19 @@
       this.books = (window.BOOKS && window.BOOKS.length) ? window.BOOKS : [];
       this.stage = null;
       this.plane = null;
+      this.grid = null;
       this.columns = [];
       this.built = false;
+      this.buildingPartial = false;
+      this.pendingColIndex = 0;
+      this.pendingColBooks = null;
+      this.heightsMeasured = false;
+      this.lastMeasuredVw = 0;
+      this.distCacheKey = '';
+      this.distCache = null;
+      this.idleHandle = null;
+      this.idleTimer = null;
+      this.coverCache = window.__bookloopCoverCache || (window.__bookloopCoverCache = new Set());
       this.vw = window.innerWidth;
       this.isMobile = this.vw < 768;
       this.isTablet = this.vw <= 1100;
@@ -65,6 +76,7 @@
       this.onPointerMove = this.onPointerMove.bind(this);
       this.onPointerEnter = this.onPointerEnter.bind(this);
       this.onPointerLeave = this.onPointerLeave.bind(this);
+      this.onTileMetaTrigger = this.onTileMetaTrigger.bind(this);
       this.onContainerClick = this.onContainerClick.bind(this);
       this.onContainerKeyDown = this.onContainerKeyDown.bind(this);
       this.onImageLoadCapture = this.onImageLoadCapture.bind(this);
@@ -107,11 +119,56 @@
       if (isBrowse) {
         this.ensureBuilt();
         this.resume();
+      } else {
+        this.scheduleIdleWarm();
+      }
+    }
+
+    scheduleIdleWarm() {
+      if (this.built || this.idleTimer || this.idleHandle) return;
+      const startWarm = () => {
+        this.idleTimer = null;
+        if (this.built || document.hidden) return;
+        const step = (deadline) => {
+          this.idleHandle = null;
+          if (this.built) return;
+          const hasBudget = () => !deadline || deadline.timeRemaining() > 6 || deadline.didTimeout;
+          this.buildColumnChunk(2, hasBudget);
+          if (!this.built && !document.hidden) {
+            if ('requestIdleCallback' in window) {
+              this.idleHandle = window.requestIdleCallback(step, { timeout: 600 });
+            } else {
+              this.idleTimer = setTimeout(() => step(null), 32);
+            }
+          }
+        };
+        if ('requestIdleCallback' in window) {
+          this.idleHandle = window.requestIdleCallback(step, { timeout: 600 });
+        } else {
+          this.idleTimer = setTimeout(() => step(null), 50);
+        }
+      };
+      this.idleTimer = setTimeout(startWarm, 650);
+    }
+
+    cancelIdleWarm() {
+      if (this.idleTimer) {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+      if (this.idleHandle && 'cancelIdleCallback' in window) {
+        window.cancelIdleCallback(this.idleHandle);
+        this.idleHandle = null;
       }
     }
 
     ensureBuilt() {
       if (this.built) return;
+      this.cancelIdleWarm();
+      if (this.buildingPartial) {
+        this.buildColumnChunk(this.columnCount, () => true);
+        return;
+      }
       this.buildWall();
     }
 
@@ -120,6 +177,10 @@
     buildColumnDistributions(totalCols, countPerHalf) {
       const N = this.books.length;
       if (!N) return Array.from({ length: totalCols }, () => []);
+      const cacheKey = `${totalCols}:${countPerHalf}:${N}`;
+      if (this.distCacheKey === cacheKey && this.distCache) {
+        return this.distCache;
+      }
 
       const seriesKey = (book) => {
         if (!book) return '';
@@ -204,115 +265,159 @@
       const hasRealCover = !!(book.cover && book.cover.trim() !== '');
       const coverSrc = hasRealCover ? encodeURI(book.cover) : '';
       const accent = book.accentColor || '#ff4b82';
-      const loadAttr = eagerLoad ? 'eager' : 'lazy';
+      const isCached = hasRealCover && this.coverCache.has(coverSrc);
+      const loadAttr = (eagerLoad || isCached) ? 'eager' : 'lazy';
+      const prioAttr = eagerLoad ? ' fetchpriority="high"' : '';
 
-      return `
-        <div class="drift-tile" data-book-id="${escapeHtml(book.id)}" tabindex="0" role="button" aria-label="${escapeHtml(book.title)} by ${escapeHtml(book.author)}">
-          <div class="drift-tile-media">
-            ${hasRealCover ? `
-              <img src="${coverSrc}" alt="${escapeHtml(book.title)} cover" class="drift-cover-img" loading="${loadAttr}" decoding="async" />
-              <div class="drift-fallback-cover" style="display: flex; background: linear-gradient(135deg, ${accent}66, #151926);">
-                <span class="drift-fallback-num">${escapeHtml(book.number || '§ 01')}</span>
-                <span class="drift-fallback-title">${escapeHtml(book.title)}</span>
-                <span class="drift-fallback-author">${escapeHtml(book.author)}</span>
-              </div>
-            ` : `
-              <div class="drift-fallback-cover" style="display: flex; background: linear-gradient(135deg, ${accent}66, #151926);">
-                <span class="drift-fallback-num">${escapeHtml(book.number || '§ 01')}</span>
-                <span class="drift-fallback-title">${escapeHtml(book.title)}</span>
-                <span class="drift-fallback-author">${escapeHtml(book.author)}</span>
-              </div>
-            `}
-          </div>
-          <div class="drift-tile-meta">
-            <span class="drift-meta-title">${escapeHtml(book.title)}</span>
-            <span class="drift-meta-author">${escapeHtml(book.author)}</span>
-            <span class="drift-meta-price">${escapeHtml(book.buyPrice || '')}${book.rentPrice ? ' · ' + escapeHtml(book.rentPrice) : ''}</span>
-          </div>
-        </div>
-      `;
+      return `<div class="drift-tile" data-book-id="${escapeHtml(book.id)}" tabindex="0" role="button" aria-label="${escapeHtml(book.title)} by ${escapeHtml(book.author)}"><div class="drift-tile-media">${hasRealCover ? `<img src="${coverSrc}" alt="${escapeHtml(book.title)} cover" class="drift-cover-img" loading="${loadAttr}" decoding="async"${prioAttr} />` : `<div class="drift-fallback-cover" style="display: flex; background: linear-gradient(135deg, ${accent}66, #151926);"><span class="drift-fallback-num">${escapeHtml(book.number || '§ 01')}</span><span class="drift-fallback-title">${escapeHtml(book.title)}</span><span class="drift-fallback-author">${escapeHtml(book.author)}</span></div>`}</div></div>`;
     }
 
-    buildWall() {
+    ensureTileMeta(tile) {
+      if (!tile || tile.querySelector('.drift-tile-meta')) return;
+      const bookId = tile.getAttribute('data-book-id');
+      if (!bookId) return;
+      const book = this.books.find(b => b.id === bookId);
+      if (!book) return;
+      const meta = document.createElement('div');
+      meta.className = 'drift-tile-meta';
+      meta.innerHTML = `<span class="drift-meta-title">${escapeHtml(book.title)}</span><span class="drift-meta-author">${escapeHtml(book.author)}</span><span class="drift-meta-price">${escapeHtml(book.buyPrice || '')}${book.rentPrice ? ' · ' + escapeHtml(book.rentPrice) : ''}</span>`;
+      tile.appendChild(meta);
+    }
+
+    prepareWallShell() {
       if (!this.books.length && window.BOOKS) {
         this.books = window.BOOKS;
       }
-      if (!this.container || !this.books.length) return;
+      if (!this.container || !this.books.length) return false;
 
       this.columnCount = this.getTargetColumnCount();
       this.countPerHalf = this.getTargetCountPerHalf(this.columnCount);
       this.columns = [];
       this.stageRect = null;
       this.lastPlaneTransform = '';
+      this.heightsMeasured = false;
+      this.pendingColIndex = 0;
 
-      // Ensure every column half easily exceeds the 3x stage height without excessive DOM cloning
-      const countPerHalf = this.countPerHalf;
-      const columnBooksList = this.buildColumnDistributions(this.columnCount, countPerHalf);
-
-      // Speed variance factors matching React Bits DriftWall feel across up to 8 columns
-      const speedProfiles = [0.74, 1.18, 0.86, 1.32, 0.78, 1.24, 0.94, 1.12];
-
-      let columnsHtml = '';
-      for (let c = 0; c < this.columnCount; c++) {
-        const colBooks = columnBooksList[c] || [];
-        const halfHtml = colBooks.map((b, idx) => this.buildTileMarkup(b, idx < 5)).join('');
-        const dupHtml = colBooks.map((b) => this.buildTileMarkup(b, false)).join('');
-        // Duplicate the half sequence cleanly for an endless seamless loop
-        columnsHtml += `
-          <div class="drift-column" data-col="${c}">
-            <div class="drift-track" data-track="${c}">
-              <div class="drift-half" data-half="a">${halfHtml}</div>
-              <div class="drift-half" data-half="b" aria-hidden="true">${dupHtml}</div>
-            </div>
-          </div>
-        `;
-      }
+      const columnBooksList = this.buildColumnDistributions(this.columnCount, this.countPerHalf);
+      this.distCacheKey = `${this.columnCount}:${this.countPerHalf}:${this.books.length}`;
+      this.distCache = columnBooksList;
+      this.pendingColBooks = columnBooksList;
 
       this.container.innerHTML = `
         <div class="drift-wall-stage" id="drift-wall-stage">
           <div class="drift-wall-plane" id="drift-wall-plane">
-            <div class="drift-columns-grid" id="drift-columns-grid" style="--drift-cols: ${this.columnCount};">
-              ${columnsHtml}
-            </div>
+            <div class="drift-columns-grid" id="drift-columns-grid" style="--drift-cols: ${this.columnCount};"></div>
           </div>
         </div>
       `;
-
       this.stage = this.container.querySelector('#drift-wall-stage');
       this.plane = this.container.querySelector('#drift-wall-plane');
-
-      const tracks = this.container.querySelectorAll('.drift-track');
-      tracks.forEach((trackEl, idx) => {
-        const direction = (idx % 2 === 0) ? -1 : 1; // Alternating Up (-1) and Down (+1)
-        const factor = speedProfiles[idx % speedProfiles.length];
-        const varianceSpread = 1 + (factor - 1) * (this.options.variance / 0.45);
-        const speed = this.options.baseSpeed * varianceSpread;
-
-        this.columns.push({
-          element: trackEl,
-          halfEl: trackEl.querySelector('.drift-half'),
-          direction: direction,
-          speed: speed,
-          loopHeight: 0,
-          offset: (idx * 145) % 900 // Staggered starting vertical phase
-        });
-      });
-
-      this.built = true;
-      this.measureLoopHeights();
-      this.applyColumnTransforms();
+      this.grid = this.container.querySelector('#drift-columns-grid');
+      this.buildingPartial = true;
+      return true;
     }
 
-    measureLoopHeights() {
+    createColumnHtml(c, colBooks) {
+      const dirDown = (c % 2 === 1);
+      const len = colBooks.length;
+      const halfHtml = colBooks.map((b, idx) => {
+        const isEager = dirDown ? (idx >= Math.max(0, len - 5)) : (idx < 8);
+        return this.buildTileMarkup(b, isEager);
+      }).join('');
+      const dupHtml = colBooks.map((b, idx) => {
+        const isEager = dirDown ? (idx < 6) : false;
+        return this.buildTileMarkup(b, isEager);
+      }).join('');
+      return `
+        <div class="drift-column" data-col="${c}">
+          <div class="drift-track" data-track="${c}">
+            <div class="drift-half" data-half="a">${halfHtml}</div>
+            <div class="drift-half" data-half="b" aria-hidden="true">${dupHtml}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    buildColumnChunk(maxCols = 2, hasBudget = () => true) {
+      if (this.built) return;
+      if (!this.buildingPartial && !this.prepareWallShell()) return;
+      if (!this.grid || !this.pendingColBooks) return;
+
+      const speedProfiles = [0.74, 1.18, 0.86, 1.32, 0.78, 1.24, 0.94, 1.12];
+      let chunkHtml = '';
+      let added = 0;
+
+      while (this.pendingColIndex < this.columnCount && added < maxCols && (added === 0 || hasBudget())) {
+        const c = this.pendingColIndex;
+        const colBooks = this.pendingColBooks[c] || [];
+        chunkHtml += this.createColumnHtml(c, colBooks);
+        this.pendingColIndex++;
+        added++;
+      }
+
+      if (chunkHtml) {
+        this.grid.insertAdjacentHTML('beforeend', chunkHtml);
+      }
+
+      if (this.pendingColIndex >= this.columnCount) {
+        const tracks = this.grid.querySelectorAll('.drift-track');
+        this.columns = [];
+        tracks.forEach((trackEl, idx) => {
+          const direction = (idx % 2 === 0) ? -1 : 1;
+          const factor = speedProfiles[idx % speedProfiles.length];
+          const varianceSpread = 1 + (factor - 1) * (this.options.variance / 0.45);
+          const speed = this.options.baseSpeed * varianceSpread;
+          const colBooks = this.pendingColBooks[idx] || [];
+          this.columns.push({
+            element: trackEl,
+            halfEl: trackEl.querySelector('.drift-half'),
+            books: colBooks,
+            nextPreloadCursor: direction < 0 ? 5 : Math.max(0, colBooks.length - 5),
+            direction: direction,
+            speed: speed,
+            loopHeight: 0,
+            offset: (idx * 145) % 900
+          });
+        });
+
+        this.buildingPartial = false;
+        this.built = true;
+        // Skip synchronous layout measurement while Browse view is hidden
+        if (document.body.getAttribute('data-view') === 'browse') {
+          this.measureLoopHeights();
+          this.applyColumnTransforms();
+        }
+      }
+    }
+
+    buildWall() {
+      this.cancelIdleWarm();
+      this.built = false;
+      this.buildingPartial = false;
+      if (!this.prepareWallShell()) return;
+      this.buildColumnChunk(this.columnCount, () => true);
+    }
+
+    measureLoopHeights(force = false) {
+      if (!this.built || !this.columns.length) return;
       const w = window.innerWidth;
+      if (!force && this.heightsMeasured && this.lastMeasuredVw === w && this.columns[0].loopHeight > 0 && this.columns[0].loopHeight !== 2400) {
+        return;
+      }
       const gap = w <= 768 ? 10 : (w <= 1100 ? 15 : this.options.gap);
+      let measuredAnyReal = false;
       for (let i = 0; i < this.columns.length; i++) {
         const col = this.columns[i];
         if (col.halfEl) {
           const h = col.halfEl.offsetHeight;
+          if (h > 0) measuredAnyReal = true;
           col.loopHeight = h > 0 ? (h + gap) : 2400;
           col.offset = ((col.offset % col.loopHeight) + col.loopHeight) % col.loopHeight;
         }
+      }
+      if (measuredAnyReal) {
+        this.heightsMeasured = true;
+        this.lastMeasuredVw = w;
       }
     }
 
@@ -352,9 +457,35 @@
     onImageLoadCapture(e) {
       const img = e.target;
       if (img && img.classList && img.classList.contains('drift-cover-img')) {
+        if (img.src) this.coverCache.add(img.getAttribute('src') || img.src);
         img.style.opacity = '1';
-        const fallback = img.nextElementSibling;
-        if (fallback) fallback.style.visibility = 'hidden';
+      }
+    }
+
+    preloadBookUrl(coverPath) {
+      if (!coverPath) return;
+      const encoded = encodeURI(coverPath);
+      if (this.coverCache.has(encoded)) return;
+      this.coverCache.add(encoded);
+      const im = new Image();
+      im.decoding = 'async';
+      im.src = encoded;
+    }
+
+    preloadUpcomingBatch() {
+      if (!this.columns.length) return;
+      const scrollFraction = Math.max(0, Math.min(1, window.scrollY / Math.max(1, 5800)));
+      for (let i = 0; i < this.columns.length; i++) {
+        const col = this.columns[i];
+        const colBooks = col.books;
+        if (!colBooks || !colBooks.length) continue;
+        const len = colBooks.length;
+        const scrollIdx = Math.floor(scrollFraction * len);
+        const start = col.direction < 0 ? scrollIdx : Math.max(0, len - 4 - scrollIdx);
+        for (let k = 0; k < 4; k++) {
+          const b = colBooks[(start + k) % len];
+          if (b && b.cover) this.preloadBookUrl(b.cover);
+        }
       }
     }
 
@@ -362,13 +493,31 @@
       const img = e.target;
       if (img && img.classList && img.classList.contains('drift-cover-img')) {
         img.style.visibility = 'hidden';
-        const fallback = img.nextElementSibling;
-        if (fallback) fallback.style.visibility = 'visible';
+        const media = img.parentElement;
+        if (media && !media.querySelector('.drift-fallback-cover')) {
+          const tile = media.closest('.drift-tile');
+          const bookId = tile ? tile.getAttribute('data-book-id') : '';
+          const book = this.books.find(b => b.id === bookId);
+          if (book) {
+            const accent = book.accentColor || '#ff4b82';
+            const fb = document.createElement('div');
+            fb.className = 'drift-fallback-cover';
+            fb.style.cssText = `display:flex; background: linear-gradient(135deg, ${accent}66, #151926);`;
+            fb.innerHTML = `<span class="drift-fallback-num">${escapeHtml(book.number || '§ 01')}</span><span class="drift-fallback-title">${escapeHtml(book.title)}</span><span class="drift-fallback-author">${escapeHtml(book.author)}</span>`;
+            media.appendChild(fb);
+          }
+        }
       }
     }
 
     onScrollInvalidate() {
       this.stageRect = null;
+      if (this.isRunning && this.built && !this.scrollInvalidateTimer) {
+        this.scrollInvalidateTimer = setTimeout(() => {
+          this.scrollInvalidateTimer = null;
+          this.preloadUpcomingBatch();
+        }, 120);
+      }
     }
 
     onMotionChange(e) {
@@ -384,12 +533,19 @@
       }
     }
 
+    onTileMetaTrigger(e) {
+      const tile = e.target.closest('.drift-tile');
+      if (tile) this.ensureTileMeta(tile);
+    }
+
     attachEvents() {
       // Event delegation on container prevents duplicate listeners across responsive rebuilds
       if (this.container) {
         this.container.addEventListener('pointermove', this.onPointerMove, { passive: true });
         this.container.addEventListener('pointerenter', this.onPointerEnter, { passive: true });
         this.container.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
+        this.container.addEventListener('pointerover', this.onTileMetaTrigger, { passive: true });
+        this.container.addEventListener('focusin', this.onTileMetaTrigger);
         this.container.addEventListener('click', this.onContainerClick);
         this.container.addEventListener('keydown', this.onContainerKeyDown);
         this.container.addEventListener('load', this.onImageLoadCapture, true);
@@ -446,7 +602,7 @@
         if (neededCols !== this.columnCount || neededHalf !== this.countPerHalf) {
           this.buildWall();
         } else {
-          this.measureLoopHeights();
+          this.measureLoopHeights(true);
         }
       }, 150);
     }
@@ -498,8 +654,8 @@
       this.timeScale += (targetScale - this.timeScale) * 0.08;
 
       // Lazy-measure loop heights once images/layout settle if needed
-      if (this.columns.length && this.columns[0].loopHeight === 2400 && this.columns[0].halfEl?.offsetHeight > 0) {
-        this.measureLoopHeights();
+      if (this.columns.length && (this.columns[0].loopHeight === 2400 || !this.heightsMeasured) && this.columns[0].halfEl?.offsetHeight > 0) {
+        this.measureLoopHeights(true);
       }
 
       // Advance each column smoothly along its direction & speed
@@ -544,7 +700,10 @@
       this.ensureBuilt();
       if (this.isRunning || this.prefersReducedMotion || document.body.classList.contains('sheet-open')) return;
       this.stageRect = null;
-      this.measureLoopHeights();
+      if (!this.heightsMeasured) {
+        this.measureLoopHeights();
+        this.applyColumnTransforms();
+      }
       this.isRunning = true;
       this.lastTime = performance.now();
       this.rafId = requestAnimationFrame(this.render);
@@ -560,7 +719,9 @@
 
     destroy() {
       this.pause();
+      this.cancelIdleWarm();
       clearTimeout(this.resizeTimer);
+      clearTimeout(this.scrollInvalidateTimer);
       if (this.observer) {
         this.observer.disconnect();
         this.observer = null;
@@ -569,6 +730,8 @@
         this.container.removeEventListener('pointermove', this.onPointerMove);
         this.container.removeEventListener('pointerenter', this.onPointerEnter);
         this.container.removeEventListener('pointerleave', this.onPointerLeave);
+        this.container.removeEventListener('pointerover', this.onTileMetaTrigger);
+        this.container.removeEventListener('focusin', this.onTileMetaTrigger);
         this.container.removeEventListener('click', this.onContainerClick);
         this.container.removeEventListener('keydown', this.onContainerKeyDown);
         this.container.removeEventListener('load', this.onImageLoadCapture, true);
